@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react'
+import { useLanguage } from '../translations'
 import {
   chartPixelWidthFromSvgRect,
   DAY_DETAIL_CHART_WIDTH,
@@ -52,6 +53,7 @@ function velocityFromSamples(samples: PanSample[]): number {
 }
 
 export function DayGraphPan({ panStartMinute, onPanStartChange, children }: DayGraphPanProps) {
+  const { t } = useLanguage()
   const viewportRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const samplesRef = useRef<PanSample[]>([])
@@ -165,7 +167,7 @@ export function DayGraphPan({ panStartMinute, onPanStartChange, children }: DayG
         {children}
       </div>
       <label className="day-graph-pan-scrubber">
-        <span className="day-graph-pan-scrubber-label">Posun v čase</span>
+        <span className="day-graph-pan-scrubber-label">{t.workWeek.timeScrub}</span>
         <input
           type="range"
           className="day-graph-pan-range"

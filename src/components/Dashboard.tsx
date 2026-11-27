@@ -1,15 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { LoadedCardFile } from '../lib/recentFiles'
 import type { DriverCardData } from '../types/tacho'
 import { driverDisplayName } from '../lib/placeholderCard'
-import { CardFileError, validateCardBytes } from '../lib/cardFile'
+import { CardFileError } from '../lib/cardFile'
 import { CardReaderError } from '../lib/cardReader/errors'
 import { downloadDriverCard } from '../lib/cardReader/tachographDownload'
-import { dddFileName, saveDownloadedDdd } from '../lib/saveDownloadedDdd'
-import { mapDddParserJson } from '../utils/dddMapper'
-import { parseDddBinary } from '../utils/dddParser'
-import { fingerprintBytes } from '../lib/cardFingerprint'
-import { findSessionByFingerprint } from '../lib/cardSessionStore'
+import { createActionLock, decodePreparedDump, savePreparedDump, USB_DUMP_READY } from '../lib/preparedCardDump'
+import { saveDownloadedDdd } from '../lib/saveDownloadedDdd'
 import { FileUploader } from './FileUploader'
 
 type DashboardProps = {
@@ -53,10 +50,68 @@ export function Dashboard({
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [clearedMessage, setClearedMessage] = useState<string | null>(null)
+  const [rawCapture, setRawCapture] = useState<{ bytes: Uint8Array; missingFiles: string[]; epoch: number } | null>(null)
+  const [savedDumpName, setSavedDumpName] = useState<string | null>(null)
+  const [usbSaveMessage, setUsbSaveMessage] = useState<string | null>(null)
+  const [usbBusy, setUsbBusy] = useState(false)
+  const dumpAction = useRef(createActionLock())
+
+  function savePreparedCard() {
+    void dumpAction.current(async () => {
+      if (!rawCapture || usbReading) return
+      setUsbError(null)
+      setUsbBusy(true)
+      try {
+        const savedName = await savePreparedDump(rawCapture)
+        if (!savedName) return
+        setSavedDumpName(savedName)
+        setUsbSaveMessage(`Soubor ${savedName} byl uložen.`)
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Soubor se nepodařilo uložit.'
+        setUsbError({ title: 'Výpis se nepodařilo uložit', message })
+      } finally {
+        setUsbBusy(false)
+      }
+    })
+  }
+
+  function decodePreparedCard() {
+    const capture = rawCapture
+    void dumpAction.current(async () => {
+      if (!capture || usbReading) return
+      setUsbError(null)
+      setUsbBusy(true)
+      setUsbStatus('Dekóduji výpis karty…')
+      try {
+        const decoded = await decodePreparedDump(capture, savedDumpName, (message) => setUsbStatus(message))
+        if (capture.epoch !== loadEpoch()) return
+        onDataLoaded(
+          decoded.card,
+          decoded.fileName,
+          { bytes: capture.bytes, missingFiles: capture.missingFiles, parserJson: decoded.parserJson },
+          capture.epoch,
+        )
+        setRawCapture(null)
+        setSavedDumpName(null)
+        setUsbSaveMessage(null)
+        setUsbStatus(null)
+        setUsbDialogOpen(false)
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Dekódování výpisu selhalo.'
+        setUsbStatus(null)
+        setUsbError({ title: 'Výpis se nepodařilo dekódovat', message })
+      } finally {
+        setUsbBusy(false)
+      }
+    })
+  }
 
   async function readFromReader() {
-    if (usbReading) return
+    if (usbReading || usbBusy || rawCapture) return
     onDropLoadedCard()
+    setRawCapture(null)
+    setSavedDumpName(null)
+    setUsbSaveMessage(null)
     setUsbReading(true)
     setUsbError(null)
     setUsbStatus('Připravuji komunikaci se čtečkou…')
@@ -68,28 +123,9 @@ export function Dashboard({
         setUsbStatus(info.message)
         setUsbProgress({ current: info.current, total: Math.max(info.total, 1) })
       }, missingFiles)
-      validateCardBytes(bytes)
-      const bytesFingerprint = fingerprintBytes(bytes)
-      const existing = findSessionByFingerprint(bytesFingerprint)
-      if (existing != null) {
-        if (epoch !== loadEpoch()) return
-        const fileName = dddFileName(existing.card.cardNumber)
-        onDataLoaded(existing.card, fileName, { bytes, missingFiles, parserJson: existing.parserJson }, epoch)
-        setUsbDialogOpen(false)
-        setUsbStatus(null)
-        return
-      }
-      setUsbStatus('Dekóduji výpis karty…')
-      setUsbProgress((current) =>
-        current ? { current: current.total, total: current.total } : { current: 1, total: 1 },
-      )
-      const parserJson = await parseDddBinary(bytes)
-      const parsed = mapDddParserJson(parserJson)
-      if (epoch !== loadEpoch()) return
-      const fileName = dddFileName(parsed.cardNumber)
-      onDataLoaded(parsed, fileName, { bytes, missingFiles, parserJson }, epoch)
-      setUsbDialogOpen(false)
+      setRawCapture({ bytes, missingFiles: missingFiles.slice(), epoch })
       setUsbStatus(null)
+      setUsbProgress(null)
     } catch (cause) {
       if (epoch !== loadEpoch()) return
       const message =
@@ -101,11 +137,16 @@ export function Dashboard({
       const title =
         cause instanceof CardReaderError && cause.code === 'blocked'
           ? 'Prohlížeč k čtečce nepustil'
-          : cause instanceof CardReaderError && cause.code === 'no_card'
-            ? 'Karta není ve čtečce'
-            : cause instanceof CardReaderError && cause.code === 'no_reader'
-              ? 'Čtečka nenalezena'
-              : 'Kartu nelze načíst'
+          : cause instanceof CardReaderError && cause.code === 'busy'
+            ? 'Čtečka ještě dokončuje předchozí čtení'
+            : cause instanceof CardReaderError && cause.code === 'timeout'
+              ? 'Čtení karty vypršelo'
+              : cause instanceof CardReaderError && cause.code === 'no_card'
+                ? 'Karta není ve čtečce'
+                : cause instanceof CardReaderError && cause.code === 'no_reader'
+                  ? 'Čtečka nenalezena'
+                  : 'Kartu nelze načíst'
+      console.info(`[card-reader] chyba ${cause instanceof CardReaderError ? cause.code : 'jina'}: ${message}`)
       if (cause instanceof CardReaderError && cause.diagnostic) {
         console.info(`[card-reader] Diagnostika WebUSB\n${cause.diagnostic}`)
       }
@@ -256,7 +297,7 @@ export function Dashboard({
             <p className="usb-dialog-text">
               Připojte kartu s čipem
             </p>
-            {(usbStatus || usbProgress) && (
+            {usbReading && (usbStatus || usbProgress) && (
               <div className="usb-download-progress">
                 {usbProgress && (
                   <>
@@ -286,17 +327,31 @@ export function Dashboard({
                 {usbStatus && <p className="file-uploader-status">{usbStatus}</p>}
               </div>
             )}
+            {rawCapture && !usbReading && <p className="file-uploader-status">{USB_DUMP_READY}</p>}
+            {!usbReading && usbStatus && <p className="file-uploader-status">{usbStatus}</p>}
+            {usbSaveMessage && <p className="file-uploader-status">{usbSaveMessage}</p>}
             {usbError && (
               <div className="work-week-warnings-panel file-uploader-error" role="alert">
                 <h3 className="work-week-warnings-title">{usbError.title}</h3>
                 <p className="file-uploader-error-text">{usbError.message}</p>
               </div>
             )}
-            <div className="dashboard-actions">
-              <button type="button" className="btn-accent" disabled={usbReading} onClick={() => void readFromReader()}>
-                {usbReading ? 'Načítám…' : 'Stažení dat'}
-              </button>
-              <button type="button" className="work-week-graph-nav-btn" disabled={usbReading} onClick={() => setUsbDialogOpen(false)}>
+            <div className="dashboard-actions usb-dialog-footer">
+              {rawCapture && !usbReading ? (
+                <div className="usb-dialog-actions">
+                  <button type="button" className="btn-accent" disabled={usbBusy} onClick={() => void savePreparedCard()}>
+                    Uložit .DDD
+                  </button>
+                  <button type="button" className="btn-accent" disabled={usbBusy} onClick={() => void decodePreparedCard()}>
+                    Dekódovat v prohlížeči
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="btn-accent" disabled={usbReading} onClick={() => void readFromReader()}>
+                  {usbReading ? 'Načítám…' : 'Stažení dat'}
+                </button>
+              )}
+              <button type="button" className="work-week-graph-nav-btn" disabled={usbReading || usbBusy} onClick={() => setUsbDialogOpen(false)}>
                 Zavřít
               </button>
             </div>

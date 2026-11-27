@@ -1233,7 +1233,7 @@ function collectCompensation(
     const fulfillment = report.fulfillments.find((item) => item.obligationId === obligation.id)
     if (fulfillment == null) continue
     if (fulfillment.status !== 'missed' && fulfillment.status !== 'undecided') continue
-    if (fulfillment.status === 'undecided' && fulfillment.reason === 'record_incomplete') continue
+    if (fulfillment.status === 'undecided' && (fulfillment.reason === 'record_incomplete' || fulfillment.reason === 'search_limited')) continue
     const endUtc = obligation.deadlineUtc ?? obligation.restEndUtc
     if (!overlaps(obligation.restStartUtc, endUtc, periodStartUtc, periodEndUtc) && !(obligation.deadlineUtc != null && obligation.deadlineUtc <= nowUtc && obligation.deadlineUtc >= periodStartUtc)) continue
     const mapDayUtc = placeDay(obligation.deadlineUtc ?? obligation.restStartUtc, obligation.restStartUtc, endUtc, days)

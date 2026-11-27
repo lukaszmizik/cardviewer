@@ -252,7 +252,9 @@ function diagnoseBoundaryPairDaily(
     firstBoundaryEndUtc: first.endUtc,
     secondBoundaryEndUtc: second.endUtc,
     chain,
-    reachesSecondBoundary: chain.paths.some((path) => path.steps.some((step) => step.anchorUtc === second.endUtc)),
+    reachesSecondBoundary:
+      chain.pathsComplete !== false &&
+      chain.paths.some((path) => path.steps.some((step) => step.anchorUtc === second.endUtc)),
   }
 }
 
@@ -390,6 +392,7 @@ function resumeAfterStoppedWindow(
 }
 
 function soleUnsatisfiedWindow(chain: DailyRestChain): DailyChainNode | null {
+  if (chain.pathsComplete === false) return null
   if (chain.paths.length === 0) return null
   const ends = chain.paths.map((path) => path.steps[path.steps.length - 1])
   if (ends.some((step) => step == null || step.interpretationId != null)) return null

@@ -1,9 +1,10 @@
 import { assessWeeklyDrivingTime, WEEKLY_DRIVING_LIMIT_MS, type WeeklyDrivingTime } from '../analysis/weeklyDrivingTime.ts'
 import { formatClockDateTime } from '../lib/clock.ts'
 import type { Activity } from '../types/tacho.ts'
+import { cs, fill, formatDuration, type WeeklyDrivingText } from '../translations.ts'
 
 export type WeeklyDrivingPanel = {
-  title: 'Týdenní doba řízení'
+  title: string
   rangeText: string
   valueText: string
   /** Podíl známého součtu vůči 56 h, nejvýše 1. */
@@ -13,10 +14,6 @@ export type WeeklyDrivingPanel = {
   result: WeeklyDrivingTime
 }
 
-const OVER_NOTE = 'Překročení limitu 56 h.'
-const OPEN_NOTE = 'Součet nemusí být konečný.'
-const FILL_NOTE = 'Ukazatel vyjadřuje jen podíl vůči limitu 56 h.'
-
 /**
  * Průběžný součet od pondělí 00:00 UTC do konce vybraného kalendářního dne.
  * Stejná funkce jako celý týden, jen s řezem na konci dne.
@@ -24,19 +21,24 @@ const FILL_NOTE = 'Ukazatel vyjadřuje jen podíl vůči limitu 56 h.'
 export function buildWeeklyDrivingPanel(input: {
   activities: readonly Activity[]
   dayEndUtc: number
+  text?: WeeklyDrivingText
+  hourUnit?: string
+  minuteUnit?: string
 }): WeeklyDrivingPanel {
+  const text = input.text ?? cs.workWeek.weeklyDriving
   const result = assessWeeklyDrivingTime({
     activities: input.activities,
     weekStartUtc: input.dayEndUtc - 1,
     untilUtc: input.dayEndUtc,
   })
-  const notes = [FILL_NOTE]
-  if (result.status === 'over_56h') notes.unshift(OVER_NOTE)
-  if (!result.dataComplete) notes.unshift(OPEN_NOTE)
+  const notes = [text.fillNote]
+  if (result.status === 'over_56h') notes.unshift(text.overNote)
+  if (!result.dataComplete) notes.unshift(text.openNote)
+  const duration = formatDuration(result.drivingMs, input.hourUnit ?? cs.workWeek.hourUnit, input.minuteUnit ?? cs.workWeek.minuteUnit)
   return {
-    title: 'Týdenní doba řízení',
+    title: text.title,
     rangeText: `${formatClockDateTime(result.weekStartUtc, 'utc')}–${formatClockDateTime(result.weekEndUtc, 'utc')} UTC`,
-    valueText: `${durationText(result.drivingMs)} / 56 h`,
+    valueText: fill(text.limitValue, { duration }),
     fill: Math.min(1, result.drivingMs / WEEKLY_DRIVING_LIMIT_MS),
     tone: result.status === 'over_56h' ? 'over' : 'fill',
     notes,
@@ -44,11 +46,3 @@ export function buildWeeklyDrivingPanel(input: {
   }
 }
 
-function durationText(durationMs: number): string {
-  const total = Math.max(0, Math.round(durationMs / 60_000))
-  const hours = Math.floor(total / 60)
-  const minutes = total % 60
-  if (hours === 0) return `${minutes} min`
-  if (minutes === 0) return `${hours} h`
-  return `${hours} h ${minutes} min`
-}

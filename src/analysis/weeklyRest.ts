@@ -389,6 +389,7 @@ export function countReducedInterval(
     return { ...open, status: 'undecided', reason: 'analysis_gap' }
   }
   if (chain == null || chain.startAnchorUtc > fromUtc) return { ...open, status: 'undecided', reason: 'anchor_mismatch' }
+  if (chain.pathsComplete === false) return { ...open, status: 'undecided', reason: 'uncovered' }
   if (!chain.paths.some((path) => path.steps.some((step) => step.anchorUtc === fromUtc))) {
     return { ...open, status: 'undecided', reason: chain.startAnchorUtc === fromUtc ? 'uncovered' : 'anchor_mismatch' }
   }

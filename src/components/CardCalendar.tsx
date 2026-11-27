@@ -6,21 +6,7 @@ import {
   type ClockMode,
 } from '../lib/clock'
 import type { DayData } from '../workWeekTxtParser'
-
-const MONTH_NAMES = [
-  'leden',
-  'únor',
-  'březen',
-  'duben',
-  'květen',
-  'červen',
-  'červenec',
-  'srpen',
-  'září',
-  'říjen',
-  'listopad',
-  'prosinec',
-]
+import { fill, useLanguage } from '../translations'
 
 type CardCalendarProps = {
   days: DayData[]
@@ -53,6 +39,8 @@ export function CardCalendar({
   currentWeekStartMs,
   onSelectWeek,
 }: CardCalendarProps) {
+  const { t } = useLanguage()
+  const monthNames = t.workWeek.monthNames
   const recordedDays = useMemo(() => {
     const set = new Set<number>()
     for (const day of days) {
@@ -104,19 +92,19 @@ export function CardCalendar({
       }
       result.push({
         key: `${parts.year}-${parts.month}`,
-        title: `${MONTH_NAMES[parts.month - 1] ?? ''} ${parts.year}`,
+        title: `${monthNames[parts.month - 1] ?? ''} ${parts.year}`,
         weeks: weeks.reverse(),
       })
       cursor = nextMonthStartMs(cursor, clockMode)
     }
     return result.reverse()
-  }, [clockMode, days, recordedDays])
+  }, [clockMode, days, monthNames, recordedDays])
 
   const headers = weekdayHeaders(dayNames)
 
   return (
-    <section className="card-calendar" aria-label="Kalendář záznamů karty">
-      <p className="card-calendar-hint">Zelený kroužek označuje den s řízením. Klepněte na řádek týdne.</p>
+    <section className="card-calendar" aria-label={t.workWeek.cardCalendar}>
+      <p className="card-calendar-hint">{t.workWeek.calendarHint}</p>
       {months.map((month) => (
         <div key={month.key} className="card-calendar-month">
           <h3 className="card-calendar-month-title">{month.title}</h3>
@@ -138,7 +126,7 @@ export function CardCalendar({
                     : 'card-calendar-week'
                 }
                 onClick={() => onSelectWeek(week.startMs)}
-                aria-label={`Otevřít týden od ${week.cells[0]!.day}.`}
+                aria-label={fill(t.workWeek.openWeekFrom, { day: week.cells[0]!.day })}
               >
                 {week.cells.map((cell) => (
                   <span

@@ -75,10 +75,15 @@ export type DailyChainPath = {
   weeklyBoundariesDetermined: false
 }
 
+/** Dost větví na běžnou kartu. Další kombinace by jen opakovaly stejná okna a zaplnily paměť. */
+const MAX_DAILY_REST_PATHS = 4096
+
 export type DailyRestChain = {
   startAnchorUtc: number
   nodes: DailyChainNode[]
   paths: DailyChainPath[]
+  /** false, když se výčet cest zastavil na limitu. Neúplný výčet není důkaz. */
+  pathsComplete?: boolean
 }
 
 /**
@@ -117,12 +122,14 @@ export function buildDailyRestChain(
 
   nodeAt(anchorUtc, true)
   const paths: DailyChainPath[] = []
-  walk(anchorUtc, [], 0, new Set<number>(), nodeAt, paths)
+  const state = { truncated: false }
+  walk(anchorUtc, [], 0, new Set<number>(), nodeAt, paths, state)
 
   return {
     startAnchorUtc: anchorUtc,
     nodes: order.map((utc) => nodes.get(utc)!),
     paths,
+    pathsComplete: !state.truncated,
   }
 }
 
@@ -133,16 +140,26 @@ function walk(
   seen: Set<number>,
   nodeAt: (utc: number, anchorEstablished: boolean) => DailyChainNode,
   paths: DailyChainPath[],
+  state: { truncated: boolean },
 ): void {
+  if (state.truncated) return
   const node = nodeAt(anchorUtc, true)
   if (node.interpretations.length === 0) {
     // Tento řetězec zde končí. Nesplněné nebo nejasné okno se nemění.
     // Další historie se bere z nového řetězce od konce pozdějšího prokázaného odpočinku.
+    if (paths.length >= MAX_DAILY_REST_PATHS) {
+      state.truncated = true
+      return
+    }
     paths.push(finish([...steps, { anchorUtc, interpretationId: null }], reducedCount))
     return
   }
 
   for (const interpretation of node.interpretations) {
+    if (paths.length >= MAX_DAILY_REST_PATHS) {
+      state.truncated = true
+      return
+    }
     const nextSteps = [...steps, { anchorUtc, interpretationId: interpretation.id }]
     const nextReduced = reducedCount + interpretation.reducedDelta
     const nextAnchor = interpretation.nextAnchorUtc
@@ -153,7 +170,7 @@ function walk(
     const nextSeen = new Set(seen)
     nextSeen.add(anchorUtc)
     nodeAt(nextAnchor, interpretation.nextAnchorEstablished)
-    walk(nextAnchor, nextSteps, nextReduced, nextSeen, nodeAt, paths)
+    walk(nextAnchor, nextSteps, nextReduced, nextSeen, nodeAt, paths, state)
   }
 }
 

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { AppTab } from '../types/navigation'
 import type { DriverCardData } from '../types/tacho'
 import { driverDisplayName } from '../lib/placeholderCard'
+import { useLanguage, type ViewerLanguage } from '../translations'
 
 const TABS: { id: AppTab; label: string }[] = [
   { id: 'dashboard', label: 'Import dat' },
@@ -18,6 +19,7 @@ type LayoutProps = {
 }
 
 export function Layout({ currentTab, onTabChange, card, children }: LayoutProps) {
+  const { language, setLanguage } = useLanguage()
   const statusText = card
     ? `Karta načtena · ${driverDisplayName(card)}`
     : 'Žádná karta načtena'
@@ -36,6 +38,18 @@ export function Layout({ currentTab, onTabChange, card, children }: LayoutProps)
           <h1 className="app-title">Čtečka karet verze 1.0</h1>
         </div>
         <div className="app-tools">
+          <label className="app-language">
+            <span className="visually-hidden">{language === 'ru' ? 'Язык' : 'Jazyk'}</span>
+            <select
+              className="app-language-select"
+              value={language}
+              aria-label={language === 'ru' ? 'Язык' : 'Jazyk'}
+              onChange={(event) => setLanguage(event.target.value as ViewerLanguage)}
+            >
+              <option value="cs">Čeština</option>
+              <option value="ru">Русский</option>
+            </select>
+          </label>
           <nav className="app-nav" aria-label="Hlavní navigace">
             {TABS.map((tab) => (
               <button

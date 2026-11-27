@@ -133,6 +133,15 @@ body {
   min-width: 0;
 }
 
+.app-language-select {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+}
+
 .app-nav {
   display: flex;
   gap: 4px;
@@ -533,11 +542,28 @@ body {
 
 .usb-dialog {
   position: relative;
-  width: min(92vw, 420px);
+  width: min(92vw, 560px);
   padding: 43px 22px 22px;
   background: #fff;
   border-radius: 7px;
   box-shadow: 0 7px 28px rgba(0, 0, 0, 0.25);
+}
+
+.usb-dialog-footer {
+  align-items: center;
+}
+
+.usb-dialog-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.usb-dialog-actions .btn-accent {
+  flex: 1 1 0;
+  white-space: nowrap;
 }
 
 .usb-dialog-text {

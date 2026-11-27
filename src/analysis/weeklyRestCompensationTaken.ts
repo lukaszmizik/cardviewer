@@ -8,6 +8,10 @@ import {
 const HOUR_MS = 60 * 60 * 1000
 const NINE_HOURS = 9 * HOUR_MS
 const FORTY_FIVE_HOURS = 45 * HOUR_MS
+/** Víc povinností v jednom odpočinku už nejde vypsat pořadí bez zaplnění paměti. */
+const MAX_OBLIGATIONS_PER_REST = 6
+const MAX_LAYOUTS_PER_REST = 64
+const MAX_ON_TIME_COMBOS = 4096
 
 export type CompensationFulfillmentStatus = 'open' | 'taken' | 'missed' | 'undecided'
 
@@ -18,6 +22,7 @@ export type CompensationFulfillmentReason =
   | 'record_incomplete'
   | 'alternative_outcomes'
   | 'obligation_not_unique'
+  | 'search_limited'
 
 export type CompensationSliceRole = 'host' | 'compensation' | 'weekly_rest'
 
@@ -131,7 +136,20 @@ export function assessWeeklyRestCompensationTaken(input: {
     sourceNodeId: item.sourceNodeId,
   }))
   const hosts = hostRests(input.rests, regularIds, reducedIds, input.recordEndUtc)
-  const layoutsByRest = hosts.map((rest) => layoutsFor(rest, solverObligations))
+  const laidOut = hosts.map((rest) => layoutsFor(rest, solverObligations))
+  const searchLimited = laidOut.some((entry) => !entry.complete) || comboChoicesExceed(laidOut.map((entry) => entry.layouts))
+  if (searchLimited) {
+    return {
+      clockBasis: 'monday_00_00_utc',
+      compensation,
+      fulfillments: compensation.obligations.map((item) => fulfillment(item.id, 'undecided', 'search_limited', [])),
+      doubleCountPrevented: true,
+      internationalEntitlement: 'not_inferred',
+      dailyWindowEffect: 'not_evaluated',
+      partialFulfillment: 'not_accepted',
+    }
+  }
+  const layoutsByRest = laidOut.map((entry) => entry.layouts)
   const onTimeCombos = maximal(combineOnTime(layoutsByRest))
   const fulfillments: ObligationFulfillment[] = []
 
@@ -227,10 +245,11 @@ function hostRests(
   return hosts
 }
 
-function layoutsFor(rest: SearchRest, obligations: readonly SolverObligation[]): Layout[] {
+function layoutsFor(rest: SearchRest, obligations: readonly SolverObligation[]): { layouts: Layout[]; complete: boolean } {
   const eligible = obligations.filter(
     (item) => rest.startUtc >= item.restEndUtc && rest.endUtc - rest.startUtc >= item.compensationMs + rest.minHostMs,
   )
+  if (eligible.length > MAX_OBLIGATIONS_PER_REST) return { layouts: [], complete: false }
   const layouts: Layout[] = []
   for (const subset of subsets(eligible)) {
     if (subset.length === 0) continue
@@ -242,11 +261,23 @@ function layoutsFor(rest: SearchRest, obligations: readonly SolverObligation[]):
         const hostMs = rest.endUtc - rest.startUtc - sum
         if (hostMs < rest.minHostMs) continue
         const built = place(rest, left, hostMs, right)
-        if (built != null) layouts.push(built)
+        if (built == null) continue
+        layouts.push(built)
+        if (layouts.length > MAX_LAYOUTS_PER_REST) return { layouts, complete: false }
       }
     }
   }
-  return layouts
+  return { layouts, complete: true }
+}
+
+function comboChoicesExceed(layoutsByRest: readonly Layout[][]): boolean {
+  let product = 1
+  for (const layouts of layoutsByRest) {
+    const choices = 1 + layouts.filter((layout) => layout.onTime).length
+    if (choices > 1 && product > Math.floor(MAX_ON_TIME_COMBOS / choices)) return true
+    product *= choices
+  }
+  return product > MAX_ON_TIME_COMBOS
 }
 
 function place(rest: SearchRest, left: readonly SolverObligation[], hostMs: number, right: readonly SolverObligation[]): Layout | null {

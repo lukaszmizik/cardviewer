@@ -2,35 +2,11 @@ import type { DriverCardData } from '../types/tacho'
 import type { ClockMode } from '../lib/clock'
 import { formatClockDateTime } from '../lib/clock'
 import { driverDisplayName } from '../lib/placeholderCard'
+import { useLanguage } from '../translations'
 
 type CardInfoTableProps = {
   card: DriverCardData
   clockMode: ClockMode
-}
-
-const LANGUAGE_NAMES: Record<string, string> = {
-  bg: 'bulharština',
-  cs: 'čeština',
-  da: 'dánština',
-  de: 'němčina',
-  el: 'řečtina',
-  en: 'angličtina',
-  es: 'španělština',
-  et: 'estonština',
-  fi: 'finština',
-  fr: 'francouzština',
-  hr: 'chorvatština',
-  hu: 'maďarština',
-  it: 'italština',
-  lt: 'litevština',
-  lv: 'lotyština',
-  nl: 'nizozemština',
-  pl: 'polština',
-  pt: 'portugalština',
-  ro: 'rumunština',
-  sk: 'slovenština',
-  sl: 'slovinština',
-  sv: 'švédština',
 }
 
 function cell(value: string | null | undefined): string {
@@ -38,10 +14,10 @@ function cell(value: string | null | undefined): string {
   return text ? text : '—'
 }
 
-function languageCell(value: string | null | undefined): string {
+function languageCell(value: string | null | undefined, names: Record<string, string>): string {
   const text = value?.trim()
   if (!text) return '—'
-  return LANGUAGE_NAMES[text.toLowerCase()] ?? text
+  return names[text.toLowerCase()] ?? text
 }
 
 function instant(ms: number | null | undefined, mode: ClockMode): string {
@@ -50,9 +26,10 @@ function instant(ms: number | null | undefined, mode: ClockMode): string {
 }
 
 function DriverCardFace({ card }: { card: DriverCardData }) {
+  const { t } = useLanguage()
   const country = cell(card.issuingCountry)
   return (
-    <div className="driver-card-visual" aria-label="Karta řidiče">
+    <div className="driver-card-visual" aria-label={t.workWeek.driverCard}>
       <div className="driver-card-visual__eu">
         <div className="driver-card-visual__eu-stars" aria-hidden="true">
           {Array.from({ length: 12 }, (_, i) => (
@@ -66,7 +43,7 @@ function DriverCardFace({ card }: { card: DriverCardData }) {
         <span className="driver-card-visual__eu-cz">{country}</span>
       </div>
       <span className="driver-card-visual__cz-corner">{country}</span>
-      <h2 className="driver-card-visual__title">KARTA ŘIDIČE</h2>
+      <h2 className="driver-card-visual__title">{t.workWeek.driverCardTitle}</h2>
       <div className="driver-card-visual__photo">
         <span className="driver-card-visual__person-icon" aria-hidden="true">
           <span className="driver-card-visual__person-head" />
@@ -85,20 +62,22 @@ function DriverCardFace({ card }: { card: DriverCardData }) {
         <div className="driver-card-visual__field driver-card-visual__field--mono">{cell(card.cardNumber)}</div>
       </div>
       <div className="driver-card-visual__decoration" aria-hidden="true" />
-      <div className="driver-card-visual__signature">Podpis</div>
+      <div className="driver-card-visual__signature">{t.workWeek.signature}</div>
       <span className="driver-card-visual__g2">G2</span>
     </div>
   )
 }
 
 export function CardInfoTable({ card, clockMode }: CardInfoTableProps) {
+  const { t } = useLanguage()
+  const labels = t.workWeek
   const rows: Array<[string, string]> = [
-    ['Preferovaný jazyk', languageCell(card.preferredLanguage)],
-    ['Datum vydání', cell(card.dateOfIssue)],
-    ['Průkaz vydal', cell(card.licenceIssuingAuthority)],
-    ['Stát průkazu', cell(card.licenceIssuingCountry ?? card.nationality)],
-    ['Poslední stažení', instant(card.lastCardDownloadUtc, clockMode)],
-    ['Poslední vyjmutí', instant(card.lastWithdrawalUtc, clockMode)],
+    [labels.preferredLanguage, languageCell(card.preferredLanguage, labels.languageNames)],
+    [labels.issueDate, cell(card.dateOfIssue)],
+    [labels.licenceIssuedBy, cell(card.licenceIssuingAuthority)],
+    [labels.licenceCountry, cell(card.licenceIssuingCountry ?? card.nationality)],
+    [labels.lastDownload, instant(card.lastCardDownloadUtc, clockMode)],
+    [labels.lastWithdrawalInfo, instant(card.lastWithdrawalUtc, clockMode)],
   ]
 
   return (

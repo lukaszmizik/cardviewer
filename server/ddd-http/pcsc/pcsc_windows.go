@@ -4,8 +4,8 @@ package pcsc
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -21,25 +21,21 @@ var (
 )
 
 const (
-	scopeUser          = 0
-	shareShared        = 2
-	protocolT0         = 1
-	protocolT1         = 2
-	leaveCard          = 0
-	errNoReaders       = 0x8010002E
-	errNoSmartCard     = 0x8010000C
-	errSharing         = 0x8010000B
-	errRemoved         = 0x80100069
-	errUnresponsive    = 0x80100066
-	errUnavailable     = 0x80100017
+	scopeUser   = 0
+	shareShared = 2
+	protocolT0  = 1
+	protocolT1  = 2
+	leaveCard   = 0
+	// LEAVE_CARD u této čtečky čeká na odpověď karty a u části karet se nevrátí.
+	resetCard       = 1
+	errNoReaders    = 0x8010002E
+	errNoSmartCard  = 0x8010000C
+	errTimeout      = 0x8010000A
+	errSharing      = 0x8010000B
+	errRemoved      = 0x80100069
+	errUnresponsive = 0x80100066
+	errUnavailable  = 0x80100017
 )
-
-type Error struct {
-	Code    string
-	Message string
-}
-
-func (e *Error) Error() string { return e.Message }
 
 type ioRequest struct {
 	Protocol  uint32
@@ -52,19 +48,38 @@ type session struct {
 	protocol uint32
 }
 
-var (
-	mu      sync.Mutex
-	current *session
-)
+// current se mění jen uvnitř operations. Dokud volání Windows běží, brána další relaci nepustí.
+var current *session
 
-func Open() error {
-	mu.Lock()
-	defer mu.Unlock()
+func Open(step string) error {
+	_, err := operations.Run(step, RequestTimeout, func() ([]byte, error) {
+		return nil, openNow()
+	})
+	return err
+}
+
+func Transmit(step string, apdu []byte) ([]byte, error) {
+	return operations.Run(step, RequestTimeout, func() ([]byte, error) {
+		return transmitNow(apdu)
+	})
+}
+
+func Close(step string) error {
+	_, err := operations.Run(step, CloseTimeout, func() ([]byte, error) {
+		if err := closeLocked(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	})
+	return err
+}
+
+func openNow() error {
 	closeLocked()
 
 	var ctx uintptr
 	if status := call(procEstablish, uintptr(scopeUser), 0, 0, uintptr(unsafe.Pointer(&ctx))); status != 0 {
-		return fmt.Errorf("SCardEstablishContext 0x%X", status)
+		return pcscStatus("open", "SCardEstablishContext", status)
 	}
 
 	readers, err := listReaders(ctx)
@@ -93,6 +108,7 @@ func Open() error {
 		uintptr(unsafe.Pointer(&card)),
 		uintptr(unsafe.Pointer(&protocol)),
 	)
+	runtime.KeepAlive(name)
 	if status != 0 {
 		_, _, _ = procRelease.Call(ctx)
 		return connectError(status)
@@ -101,14 +117,12 @@ func Open() error {
 	return nil
 }
 
-func Transmit(apdu []byte) ([]byte, error) {
-	mu.Lock()
-	defer mu.Unlock()
+func transmitNow(apdu []byte) ([]byte, error) {
 	if current == nil {
 		return nil, &Error{Code: "open", Message: "Čtečka není připojená."}
 	}
 	if len(apdu) == 0 {
-		return nil, fmt.Errorf("prázdný APDU")
+		return nil, &Error{Code: "protocol", Message: "Prázdný požadavek na kartu."}
 	}
 	pci := ioRequest{Protocol: current.protocol, PciLength: uint32(unsafe.Sizeof(ioRequest{}))}
 	recv := make([]byte, 65536)
@@ -122,6 +136,9 @@ func Transmit(apdu []byte) ([]byte, error) {
 		uintptr(unsafe.Pointer(&recv[0])),
 		uintptr(unsafe.Pointer(&recvLen)),
 	)
+	runtime.KeepAlive(apdu)
+	runtime.KeepAlive(recv)
+	runtime.KeepAlive(&pci)
 	if status != 0 {
 		return nil, transmitError(status)
 	}
@@ -133,23 +150,22 @@ func Transmit(apdu []byte) ([]byte, error) {
 	return out, nil
 }
 
-func Close() {
-	mu.Lock()
-	defer mu.Unlock()
-	closeLocked()
-}
-
-func closeLocked() {
+func closeLocked() error {
 	if current == nil {
-		return
+		return nil
 	}
+	var disconnectStatus uintptr
 	if current.card != 0 {
-		_, _, _ = procDisconnect.Call(current.card, uintptr(leaveCard))
+		disconnectStatus = call(procDisconnect, current.card, uintptr(resetCard))
 	}
 	if current.context != 0 {
 		_, _, _ = procRelease.Call(current.context)
 	}
 	current = nil
+	if disconnectStatus != 0 {
+		return pcscStatus("protocol", "SCardDisconnect", disconnectStatus)
+	}
+	return nil
 }
 
 func call(proc *syscall.LazyProc, args ...uintptr) uintptr {
@@ -164,12 +180,13 @@ func listReaders(ctx uintptr) ([]string, error) {
 		return nil, nil
 	}
 	if status != 0 {
-		return nil, fmt.Errorf("SCardListReaders 0x%X", status)
+		return nil, pcscStatus("open", "SCardListReaders", status)
 	}
 	buf := make([]uint16, count)
 	status = call(procList, ctx, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&count)))
+	runtime.KeepAlive(buf)
 	if status != 0 {
-		return nil, fmt.Errorf("SCardListReaders 0x%X", status)
+		return nil, pcscStatus("open", "SCardListReaders", status)
 	}
 	var readers []string
 	start := 0
@@ -195,24 +212,41 @@ func pickReader(readers []string) string {
 	return readers[0]
 }
 
+func statusCode(status uintptr) string {
+	return fmt.Sprintf("0x%X", status)
+}
+
+func pcscStatus(code string, callName string, status uintptr) error {
+	hex := statusCode(status)
+	return &Error{Code: code, Pcsc: hex, Message: fmt.Sprintf("%s selhal (PC/SC %s).", callName, hex)}
+}
+
 func connectError(status uintptr) error {
+	hex := statusCode(status)
 	switch status {
 	case errNoSmartCard, errRemoved, errUnresponsive:
-		return &Error{Code: "no_card", Message: "Ve čtečce není karta. Vložte kartu řidiče čipem napřed a čtení spusťte až potom."}
+		return &Error{Code: "no_card", Pcsc: hex, Message: fmt.Sprintf("Ve čtečce není karta (PC/SC %s). Vložte kartu řidiče čipem napřed a čtení spusťte až potom.", hex)}
 	case errSharing, errUnavailable:
-		return &Error{Code: "blocked", Message: "Čtečku právě používá jiný program (často Datacho). Ukončete ho a zkuste to znovu."}
+		return &Error{Code: "blocked", Pcsc: hex, Message: fmt.Sprintf("Čtečku právě používá jiný program (PC/SC %s). Ukončete ho a zkuste to znovu.", hex)}
+	case errTimeout:
+		return &Error{Code: "timeout", Pcsc: hex, Message: fmt.Sprintf("Windows ukončil připojení čtečky vypršením limitu (PC/SC %s).", hex)}
 	default:
-		return &Error{Code: "open", Message: fmt.Sprintf("Windows čtečku nepřipojil (0x%X).", status)}
+		return &Error{Code: "open", Pcsc: hex, Message: fmt.Sprintf("Windows čtečku nepřipojil (PC/SC %s).", hex)}
 	}
 }
 
 func transmitError(status uintptr) error {
+	hex := statusCode(status)
 	switch status {
-	case errRemoved, errNoSmartCard, errUnresponsive:
-		return &Error{Code: "no_card", Message: "Karta během čtení zmizela. Nechte ji ve čtečce až do konce."}
+	case errRemoved, errNoSmartCard:
+		return &Error{Code: "no_card", Pcsc: hex, Message: fmt.Sprintf("Karta během čtení zmizela (PC/SC %s). Nechte ji ve čtečce až do konce.", hex)}
+	case errUnresponsive:
+		return &Error{Code: "protocol", Pcsc: hex, Message: fmt.Sprintf("Karta na požadavek neodpověděla (PC/SC %s). Stažení není dokončené.", hex)}
+	case errTimeout:
+		return &Error{Code: "timeout", Pcsc: hex, Message: fmt.Sprintf("Windows ukončil přenos s kartou vypršením limitu (PC/SC %s). Stažení není dokončené.", hex)}
 	case errSharing, errUnavailable:
-		return &Error{Code: "blocked", Message: "Čtečku právě používá jiný program (často Datacho). Ukončete ho a zkuste to znovu."}
+		return &Error{Code: "blocked", Pcsc: hex, Message: fmt.Sprintf("Čtečku právě používá jiný program (PC/SC %s). Ukončete ho a zkuste to znovu.", hex)}
 	default:
-		return fmt.Errorf("SCardTransmit 0x%X", status)
+		return &Error{Code: "protocol", Pcsc: hex, Message: fmt.Sprintf("Přenos s kartou selhal (PC/SC %s).", hex)}
 	}
 }

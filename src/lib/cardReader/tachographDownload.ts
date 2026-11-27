@@ -95,9 +95,55 @@ function readBinary(offset: number, le: number): Uint8Array {
   return Uint8Array.of(0x00, 0xb1, 0x00, 0x00, 0x04, 0x54, 0x02, (offset >> 8) & 0xff, offset & 0xff, leByte)
 }
 
-async function selectOk(session: CardChannel, apdu: Uint8Array): Promise<boolean> {
-  const response = await session.transmit(apdu)
+async function selectOk(session: CardChannel, apdu: Uint8Array, step: string): Promise<boolean> {
+  const response = await session.transmit(apdu, step)
   return response.sw1 === 0x90 && response.sw2 === 0x00
+}
+
+/**
+ * Dokončená odpověď karty. 9000 znamená vybranou aplikaci, jiné stavové slovo znamená,
+ * že aplikace vybraná není. Timeout a chyba přenosu transmit vyhodí a nesmí se převést
+ * na chybějící aplikaci. Na zemi vydání karty se nehledí.
+ */
+async function selectApplication(
+  session: CardChannel,
+  apdu: Uint8Array,
+  step: string,
+): Promise<{ present: boolean; sw: string }> {
+  const response = await session.transmit(apdu, step)
+  const sw = statusWord(response.sw1, response.sw2).toUpperCase()
+  console.info(`[card-reader] ${step}: SW ${sw}`)
+  return { present: response.sw1 === 0x90 && response.sw2 === 0x00, sw }
+}
+
+function errorSummary(cause: unknown): string {
+  if (cause instanceof CardReaderError) return `${cause.code}: ${cause.message}`
+  if (cause instanceof Error) return cause.message.slice(0, 300)
+  return 'neznámá chyba'
+}
+
+function releaseSession(session: CardChannel): void {
+  try {
+    const closing = session.close()
+    void Promise.resolve(closing).catch((cause) => {
+      console.info(`[card-reader] uzavření spojení pokračuje mimo čtení: ${errorSummary(cause)}`)
+    })
+  } catch (cause) {
+    console.info(`[card-reader] uzavření spojení se nepodařilo spustit: ${errorSummary(cause)}`)
+  }
+}
+
+/** Po hotovém výpisu hned předá data dekodéru. Na close se nečeká. */
+export async function decodeDownloadedCard<T>(
+  bytes: Uint8Array,
+  decode: (bytes: Uint8Array) => Promise<T>,
+  onStatus?: (message: string) => void,
+): Promise<T> {
+  onStatus?.('Dekóduji výpis karty…')
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0)
+  })
+  return decode(bytes)
 }
 
 type CardResponse = { data: Uint8Array; sw1: number; sw2: number }
@@ -109,10 +155,10 @@ function statusWord(sw1: number, sw2: number): string {
 
 /** Le 0x00 znamená 256 B. Část karet to odmítne jako 6700 a chce kratší explicitní délku. */
 async function transmitRead(session: CardChannel, offset: number, le: number): Promise<{ response: CardResponse; used: number }> {
-  let response = await session.transmit(readBinary(offset, le))
+  let response = await session.transmit(readBinary(offset, le), 'read')
   if (response.sw1 === 0x6c) {
     const exact = response.sw2 === 0 ? 256 : response.sw2
-    response = await session.transmit(readBinary(offset, exact))
+    response = await session.transmit(readBinary(offset, exact), 'read')
     return { response, used: exact }
   }
   return { response, used: le }
@@ -219,7 +265,7 @@ async function readFiles(
   const blocks: Uint8Array[] = []
   for (const spec of files) {
     await onFile(spec.fid)
-    const selected = await selectOk(session, selectEf(spec.fid))
+    const selected = await selectOk(session, selectEf(spec.fid), 'select-ef')
     if (!selected) {
       noteMissing(missingFiles, spec.fid, 'výběr souboru selhal')
       continue
@@ -268,7 +314,7 @@ async function report(onProgress: DownloadProgress | undefined, current: number,
   await yieldToUi()
 }
 
-async function readDriverCard(session: CardChannel, onProgress?: DownloadProgress, missingFiles?: string[]): Promise<Uint8Array> {
+export async function readDriverCard(session: CardChannel, onProgress?: DownloadProgress, missingFiles?: string[]): Promise<Uint8Array> {
   let total = SETUP_STEPS + MF_FILES.length + GEN1_FILES.length + DECODE_STEPS
   let current = 0
   const next = async (message: string, fileId?: string) => {
@@ -276,12 +322,14 @@ async function readDriverCard(session: CardChannel, onProgress?: DownloadProgres
     await report(onProgress, current, total, message, fileId)
   }
 
+  let failure: unknown
+  let ddd: Uint8Array | undefined
   try {
     await next('Resetuji kartu a čtu ATR…')
     const blocks: Uint8Array[] = []
 
     await next('Vybírám hlavní soubor karty…')
-    await selectOk(session, selectMasterFile())
+    await selectOk(session, selectMasterFile(), 'select-mf')
     blocks.push(
       ...(await readFiles(
         session,
@@ -292,9 +340,12 @@ async function readDriverCard(session: CardChannel, onProgress?: DownloadProgres
     )
 
     await next('Vybírám aplikaci tachografu…')
-    const gen1 = await selectOk(session, selectAid(AID_GEN1))
-    if (!gen1) {
-      throw new CardReaderError('protocol', 'Na kartě není aplikace tachografu. Vložte kartu řidiče čipem napřed.')
+    const gen1 = await selectApplication(session, selectAid(AID_GEN1), 'select-gen1')
+    if (!gen1.present) {
+      throw new CardReaderError(
+        'protocol',
+        `Na kartě není aplikace tachografu (SW ${gen1.sw}). Vložte kartu řidiče čipem napřed.`,
+      )
     }
     blocks.push(
       ...(await readFiles(
@@ -305,10 +356,11 @@ async function readDriverCard(session: CardChannel, onProgress?: DownloadProgres
       )),
     )
 
-    await next('Ověřuji datové struktury 2. generace…')
-    const gen2 = await selectOk(session, selectAid(AID_GEN2))
-    if (gen2) {
+    await next('Vybírám aplikaci 2. generace…')
+    const gen2 = await selectApplication(session, selectAid(AID_GEN2), 'select-gen2')
+    if (gen2.present) {
       total += GEN2_FILES.length
+      await report(onProgress, current, total, `Aplikace 2. generace vybrána (SW ${gen2.sw}).`)
       await report(onProgress, current, total, 'Čtu datové struktury 2. generace…')
       blocks.push(
         ...(await readFiles(
@@ -318,16 +370,29 @@ async function readDriverCard(session: CardChannel, onProgress?: DownloadProgres
           missingFiles,
         )),
       )
+    } else {
+      await report(
+        onProgress,
+        current,
+        total,
+        `Výběr aplikace 2. generace skončil stavem SW ${gen2.sw}. Dokončuji data 1. generace.`,
+      )
     }
 
-    const ddd = concat(blocks)
+    ddd = concat(blocks)
     if (ddd.length < 256) {
       throw new CardReaderError('empty', 'Z karty se nepodařilo přečíst dostatek dat pro výpis .DDD.')
     }
-    return ddd
-  } finally {
-    await session.close()
+  } catch (cause) {
+    failure = cause
   }
+
+  onProgress?.({ message: 'Uzavírám spojení se čtečkou…', current, total })
+  releaseSession(session)
+
+  if (failure) throw failure
+  if (!ddd) throw new CardReaderError('empty', 'Z karty se nepodařilo přečíst dostatek dat pro výpis .DDD.')
+  return ddd
 }
 
 function hostIsWindows(): boolean {
@@ -397,16 +462,18 @@ export async function downloadDriverCard(onProgress?: DownloadProgress, missingF
 
   await report(onProgress, 0, SETUP_STEPS + MF_FILES.length + GEN1_FILES.length + DECODE_STEPS, 'Otevírám čtečku…')
   let session: CcidSession | null = null
+  let readStarted = false
   try {
     session = await CcidSession.open(device, trace)
     await report(onProgress, 0, SETUP_STEPS + MF_FILES.length + GEN1_FILES.length + DECODE_STEPS, 'Napájím kartu…')
     const atr = await session.powerOn()
     trace.ok('powerOn', `ATR ${atr.length} B`)
+    readStarted = true
     const bytes = await readDriverCard(session, onProgress, missingFiles)
     trace.ok('readDriverCard', `${bytes.length} B`)
     return bytes
   } catch (cause) {
-    await session?.close()
+    if (session && !readStarted) releaseSession(session)
     const withTrace =
       cause instanceof CardReaderError
         ? new CardReaderError(cause.code, cause.message, [trace.toText(), cause.diagnostic].filter(Boolean).join('\n\n'))

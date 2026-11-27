@@ -14,13 +14,22 @@ import {
 } from '../lib/graphGeometry'
 import {
   ACTIVITY_SYMBOL,
-  ACTIVITY_TYPE_LABELS,
   findTopActivityAt,
   formatActivityDuration,
   getActivityDisplayColor,
 } from '../lib/activityPresentation'
 import { OUT_MODE_GRAPH_COLOR, findActiveOutRange, type OutModeGraphRange } from '../lib/outModeGraph'
 import type { DayData, ParsedActivity } from '../workWeekTxtParser'
+import { useLanguage } from '../translations'
+
+type InspectLabels = {
+  activityTypes: Record<string, string>
+  vehicleWord: string
+  outMode: string
+  activation: string
+  deactivation: string
+  deactivationMissing: string
+}
 
 type GraphStageProps = {
   children: ReactNode
@@ -63,8 +72,9 @@ function fillInspectPanel(
   manualFlag: HTMLSpanElement,
   act: ParsedActivity,
   clockMode: ClockMode,
+  labels: InspectLabels,
 ) {
-  typeEl.textContent = ACTIVITY_TYPE_LABELS[act.type] ?? act.type
+  typeEl.textContent = labels.activityTypes[act.type] ?? act.type
   durationEl.textContent = formatActivityDuration(act.originalDurationMinutes ?? act.durationMinutes)
   rangeEl.textContent = formatActivityClockRange(act, clockMode)
   swatch.style.background = getActivityDisplayColor(act)
@@ -75,7 +85,7 @@ function fillInspectPanel(
   const plate = act.registration?.replace(/\0/g, '').trim()
   if (plate) {
     registrationEl.hidden = false
-    registrationEl.textContent = `vozidlo ${plate}`
+    registrationEl.textContent = `${labels.vehicleWord} ${plate}`
   } else {
     registrationEl.hidden = true
     registrationEl.textContent = ''
@@ -96,8 +106,9 @@ function fillOutOnlyPanel(
   registrationEl: HTMLSpanElement,
   flagsEl: HTMLDivElement,
   range: OutModeGraphRange,
+  labels: InspectLabels,
 ) {
-  typeEl.textContent = 'režim OUT'
+  typeEl.textContent = labels.outMode
   const minutes = Math.max(0, Math.round((range.endMs - range.startMs) / 60_000))
   durationEl.textContent = formatActivityDuration(minutes)
   rangeEl.textContent = ''
@@ -122,6 +133,7 @@ export function GraphStage({
   zoomDomain = DEFAULT_ZOOM,
   outModeRanges = [],
 }: GraphStageProps) {
+  const { t } = useLanguage()
   const stageRef = useRef<HTMLDivElement>(null)
   const inspectRef = useRef<HTMLDivElement>(null)
   const inspectSwatchRef = useRef<HTMLSpanElement>(null)
@@ -145,6 +157,14 @@ export function GraphStage({
   const marginTopRef = useRef(marginTop)
   const zoomRef = useRef(zoomDomain)
   const outRangesRef = useRef(outModeRanges)
+  const labelsRef = useRef<InspectLabels>({
+    activityTypes: t.workWeek.activityTypes,
+    vehicleWord: t.workWeek.vehicleWord,
+    outMode: t.workWeek.outMode,
+    activation: t.workWeek.activation,
+    deactivation: t.workWeek.deactivation,
+    deactivationMissing: t.workWeek.deactivationMissing,
+  })
   const rafRef = useRef(0)
   const pointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
 
@@ -157,6 +177,14 @@ export function GraphStage({
   marginTopRef.current = marginTop
   zoomRef.current = zoomDomain
   outRangesRef.current = outModeRanges
+  labelsRef.current = {
+    activityTypes: t.workWeek.activityTypes,
+    vehicleWord: t.workWeek.vehicleWord,
+    outMode: t.workWeek.outMode,
+    activation: t.workWeek.activation,
+    deactivation: t.workWeek.deactivation,
+    deactivationMissing: t.workWeek.deactivationMissing,
+  }
 
   const hideInspect = useCallback(() => {
     pointerRef.current = null
@@ -232,17 +260,19 @@ export function GraphStage({
           manualFlag,
           act,
           clockRef.current,
+          labelsRef.current,
         )
       } else if (outRange) {
-        fillOutOnlyPanel(swatch, typeEl, durationEl, rangeEl, registrationEl, flagsEl, outRange)
+        fillOutOnlyPanel(swatch, typeEl, durationEl, rangeEl, registrationEl, flagsEl, outRange, labelsRef.current)
       }
       if (outRange) {
         outEl.hidden = false
         outTitle.hidden = !act
-        outStart.textContent = `aktivace ${formatClockDateTime(outRange.startMs, clockRef.current)}`
+        outTitle.textContent = labelsRef.current.outMode
+        outStart.textContent = `${labelsRef.current.activation} ${formatClockDateTime(outRange.startMs, clockRef.current)}`
         outEnd.textContent = outRange.incomplete
-          ? 'deaktivace nezaznamenána'
-          : `deaktivace ${formatClockDateTime(outRange.endMs, clockRef.current)}`
+          ? labelsRef.current.deactivationMissing
+          : `${labelsRef.current.deactivation} ${formatClockDateTime(outRange.endMs, clockRef.current)}`
       } else {
         outEl.hidden = true
         outStart.textContent = ''
@@ -304,14 +334,14 @@ export function GraphStage({
           <span ref={inspectRegistrationRef} className="graph-inspect-registration" hidden />
           <div ref={inspectFlagsRef} className="graph-inspect-flags" hidden>
             <span ref={inspectCrewFlagRef} className="graph-inspect-flag graph-inspect-flag--crew" hidden>
-              režim osádky
+              {t.workWeek.crewMode}
             </span>
             <span ref={inspectManualFlagRef} className="graph-inspect-flag graph-inspect-flag--manual" hidden>
-              manuální záznam
+              {t.workWeek.manualRecord}
             </span>
           </div>
           <div ref={inspectOutRef} className="graph-inspect-out" hidden>
-            <span ref={inspectOutTitleRef} className="graph-inspect-out-title">režim OUT</span>
+            <span ref={inspectOutTitleRef} className="graph-inspect-out-title">{t.workWeek.outMode}</span>
             <span ref={inspectOutStartRef} />
             <span ref={inspectOutEndRef} />
           </div>

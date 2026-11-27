@@ -113,6 +113,8 @@ type DddPlaceRecord = {
   entry_time?: string | null
   entry_type_daily_work_period?: number
   daily_work_period_country?: number
+  daily_work_period_region?: number
+  vehicle_odometer_value?: number | null
   entry_gnss_place_record?: {
     geo_coordinates?: DddGeo
   }
@@ -1071,27 +1073,79 @@ function assignVehicleRegistrations(activities: Activity[], card: DddParserCardJ
 
 type TaggedPlace = DddPlaceRecord & { placeFile: 'card_place_1' | 'card_place_2' }
 
+/** Platná poloha pro značku. Nula a nula je prázdný záznam GNSS, ne místo na mapě. */
+function placeCoordinates(record: DddPlaceRecord): { latitude: number; longitude: number } | null {
+  const latitude = record.entry_gnss_place_record?.geo_coordinates?.latitude
+  const longitude = record.entry_gnss_place_record?.geo_coordinates?.longitude
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') return null
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null
+  if (latitude === 0 && longitude === 0) return null
+  return { latitude, longitude }
+}
+
+/** 0 znamená, že region v kopii není. Jinak se bere jen tehdy, když ho mají obě kopie. */
+function knownRegion(value: number | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return null
+  return value
+}
+
+function knownOdometer(value: number | null | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return value
+}
+
 /**
- * Stejný čas, typ, země a souřadnice v obou souborech karty je jedna značka.
+ * Stejné zadání v obou souborech karty je jedna značka.
+ * Porovnává se čas zadání, typ a země. Region a odometr jen když je mají obě kopie.
+ * Kopie bez souřadnic a kopie s GPS se sloučí a značka si ponechá GPS.
+ * Začátek a konec, jiná země, jiný region, jiný odometr nebo dvě platné polohy zůstávají zvlášť.
  * Soubor 2 má přednost, protože je to tentýž záznam uložený znovu.
- * Jiný typ nebo jiná země ve stejný čas zůstává samostatný záznam.
  * placeFile je soubor karty, ne generace tachografu.
  */
+function sameCountryEntry(left: DddPlaceRecord, right: DddPlaceRecord): boolean {
+  if ((left.entry_time ?? '') !== (right.entry_time ?? '')) return false
+  if ((left.entry_type_daily_work_period ?? null) !== (right.entry_type_daily_work_period ?? null)) return false
+  if ((left.daily_work_period_country ?? null) !== (right.daily_work_period_country ?? null)) return false
+  const leftRegion = knownRegion(left.daily_work_period_region)
+  const rightRegion = knownRegion(right.daily_work_period_region)
+  if (leftRegion != null && rightRegion != null && leftRegion !== rightRegion) return false
+  const leftOdometer = knownOdometer(left.vehicle_odometer_value)
+  const rightOdometer = knownOdometer(right.vehicle_odometer_value)
+  if (leftOdometer != null && rightOdometer != null && leftOdometer !== rightOdometer) return false
+  const leftPosition = placeCoordinates(left)
+  const rightPosition = placeCoordinates(right)
+  if (
+    leftPosition &&
+    rightPosition &&
+    (leftPosition.latitude !== rightPosition.latitude || leftPosition.longitude !== rightPosition.longitude)
+  ) {
+    return false
+  }
+  return true
+}
+
+function absorbPlaceCopy(target: TaggedPlace, source: DddPlaceRecord): void {
+  if (!placeCoordinates(target) && source.entry_gnss_place_record && placeCoordinates(source)) {
+    target.entry_gnss_place_record = source.entry_gnss_place_record
+  }
+  if (knownRegion(target.daily_work_period_region) == null && knownRegion(source.daily_work_period_region) != null) {
+    target.daily_work_period_region = source.daily_work_period_region
+  }
+  if (knownOdometer(target.vehicle_odometer_value) == null && knownOdometer(source.vehicle_odometer_value) != null) {
+    target.vehicle_odometer_value = source.vehicle_odometer_value
+  }
+}
+
 function mergePlaceRecords(card: DddParserCardJson): TaggedPlace[] {
   const merged: TaggedPlace[] = []
-  const seen = new Set<string>()
   const take = (records: DddPlaceRecord[] | undefined, placeFile: TaggedPlace['placeFile']) => {
     for (const record of records ?? []) {
-      const geo = record.entry_gnss_place_record?.geo_coordinates
-      const key = [
-        record.entry_time ?? '',
-        record.entry_type_daily_work_period ?? '',
-        record.daily_work_period_country ?? '',
-        geo?.latitude ?? '',
-        geo?.longitude ?? '',
-      ].join('|')
-      if (seen.has(key)) continue
-      seen.add(key)
+      const existing = merged.find((item) => sameCountryEntry(item, record))
+      if (existing) {
+        absorbPlaceCopy(existing, record)
+        continue
+      }
       merged.push({ ...record, placeFile })
     }
   }

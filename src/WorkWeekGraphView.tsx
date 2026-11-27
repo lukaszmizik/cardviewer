@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useRef, useMemo, type ReactNode } from 'react'
-import { useLanguage } from './translations'
+import { fill, useLanguage } from './translations'
 import type { DayData, ParsedActivity, ActivityType, CountryMarker } from './workWeekTxtParser'
 import {
   TACHO_SYMBOLS,
@@ -177,6 +177,7 @@ function graphActivityKind(type: ActivityType): DayDrivingActivity['kind'] {
 }
 
 function DayDrivingTable({ days, dayStartUtc, dayEndUtc, clockMode }: { days: DayData[]; dayStartUtc: number; dayEndUtc: number; clockMode: ClockMode }) {
+  const { t } = useLanguage()
   const activities: DayDrivingActivity[] = days.flatMap((day) => day.activities.map((activity, index) => ({
     id: `${day.dateUtc}:${activity.startMs}:${activity.endMs}:${index}`,
     kind: graphActivityKind(activity.type),
@@ -184,9 +185,17 @@ function DayDrivingTable({ days, dayStartUtc, dayEndUtc, clockMode }: { days: Da
     endUtc: activity.endMs,
     isCrew: activity.isCrew === true,
   })))
-  const rows = buildDayDrivingRows({ activities, dayStartUtc, dayEndUtc, clockMode })
+  const rows = buildDayDrivingRows({
+    activities,
+    dayStartUtc,
+    dayEndUtc,
+    clockMode,
+    text: t.workWeek.dayDriving,
+    hourUnit: t.workWeek.hourUnit,
+    minuteUnit: t.workWeek.minuteUnit,
+  })
   return (
-    <section className="day-driving-panel" aria-label="Hodnocení řízení">
+    <section className="day-driving-panel" aria-label={t.workWeek.drivingAssessment}>
       {rows.map((row, index) => (
         <div className="day-driving-row" key={`${row.label}:${index}`} data-rule={row.rule ?? undefined}>
           <div className="day-driving-label">{row.label}</div>
@@ -218,6 +227,7 @@ function DayDrivingTable({ days, dayStartUtc, dayEndUtc, clockMode }: { days: Da
 }
 
 function WeeklyDrivingPanel({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: number }) {
+  const { t } = useLanguage()
   const activities = days.flatMap((day) =>
     day.activities.map((activity, index) => ({
       id: `${day.dateUtc}:${activity.startMs}:${activity.endMs}:${index}`,
@@ -228,7 +238,13 @@ function WeeklyDrivingPanel({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: n
       slot: 1 as const,
     })),
   )
-  const panel = buildWeeklyDrivingPanel({ activities, dayEndUtc })
+  const panel = buildWeeklyDrivingPanel({
+    activities,
+    dayEndUtc,
+    text: t.workWeek.weeklyDriving,
+    hourUnit: t.workWeek.hourUnit,
+    minuteUnit: t.workWeek.minuteUnit,
+  })
   const width = `${Math.round(panel.fill * 1000) / 10}%`
   return (
     <section className="weekly-driving-panel" aria-label={panel.title}>
@@ -245,9 +261,9 @@ function WeeklyDrivingPanel({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: n
       >
         <div className={`weekly-driving-fill weekly-driving-fill-${panel.tone}`} style={{ width }} />
       </div>
-      <p className="weekly-driving-limit">Limit 56 h</p>
+      <p className="weekly-driving-limit">{t.workWeek.limit56h}</p>
       {panel.notes.map((note) => (
-        <p className={note.startsWith('Překročení') ? 'weekly-driving-warning' : 'weekly-driving-note'} key={note}>
+        <p className={note === t.workWeek.weeklyDriving.overNote ? 'weekly-driving-warning' : 'weekly-driving-note'} key={note}>
           {note}
         </p>
       ))}
@@ -256,6 +272,7 @@ function WeeklyDrivingPanel({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: n
 }
 
 function FortnightDrivingRow({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: number }) {
+  const { t } = useLanguage()
   const activities = days.flatMap((day) =>
     day.activities.map((activity, index) => ({
       id: `${day.dateUtc}:${activity.startMs}:${activity.endMs}:${index}`,
@@ -266,13 +283,19 @@ function FortnightDrivingRow({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: 
       slot: 1 as const,
     })),
   )
-  const row = buildFortnightDrivingRow({ activities, dayEndUtc })
+  const row = buildFortnightDrivingRow({
+    activities,
+    dayEndUtc,
+    text: t.workWeek.fortnightDriving,
+    hourUnit: t.workWeek.hourUnit,
+    minuteUnit: t.workWeek.minuteUnit,
+  })
   return (
     <section className="fortnight-driving-row" aria-label={row.title}>
       <h3 className="fortnight-driving-title">{row.title}</h3>
       <p className="fortnight-driving-range">{row.rangeText}</p>
       <p className="fortnight-driving-value">{row.valueText}</p>
-      <p className="fortnight-driving-limit">Limit 90 h</p>
+      <p className="fortnight-driving-limit">{t.workWeek.limit90h}</p>
       <p className={`fortnight-driving-status fortnight-driving-status-${row.tone}`}>{row.statusText}</p>
       {row.notes.map((note) => (
         <p className="fortnight-driving-note" key={note}>
@@ -284,6 +307,7 @@ function FortnightDrivingRow({ days, dayEndUtc }: { days: DayData[]; dayEndUtc: 
 }
 
 function WeeklyRestPanel({ days, weekStartUtc, clockMode }: { days: DayData[]; weekStartUtc: number; clockMode: ClockMode }) {
+  const { t } = useLanguage()
   const activities = days.flatMap((day) =>
     day.activities.map((activity, index) => ({
       id: `${day.dateUtc}:${activity.startMs}:${activity.endMs}:${activity.slot ?? 1}:${index}`,
@@ -296,13 +320,20 @@ function WeeklyRestPanel({ days, weekStartUtc, clockMode }: { days: DayData[]; w
       slot: activity.slot ?? 1,
     })),
   )
-  const panel = buildWeeklyRestPanel({ activities, displayedWeekStartUtc: weekStartUtc, clockMode })
+  const panel = buildWeeklyRestPanel({
+    activities,
+    displayedWeekStartUtc: weekStartUtc,
+    clockMode,
+    text: t.workWeek.weeklyRest,
+    hourUnit: t.workWeek.hourUnit,
+    minuteUnit: t.workWeek.minuteUnit,
+  })
   return (
     <section className="weekly-rest-panel" aria-label={panel.title}>
       <h3 className="weekly-rest-title">{panel.title}</h3>
       <p className="weekly-rest-note">{panel.basisText}</p>
       <p className="weekly-rest-note">{panel.historyNote}</p>
-      <h4 className="weekly-rest-section">Rozhodné odpočinky</h4>
+      <h4 className="weekly-rest-section">{t.workWeek.decisiveRests}</h4>
       {panel.emptyRestsText != null ? <p className="weekly-rest-note">{panel.emptyRestsText}</p> : null}
       {panel.rests.map((rest) => (
         <div className="weekly-rest-block" key={rest.sourceNodeId}>
@@ -339,7 +370,7 @@ function WeeklyRestPanel({ days, weekStartUtc, clockMode }: { days: DayData[]; w
       ))}
       <h4 className="weekly-rest-section">{panel.outlookTitle}</h4>
       {panel.outlook == null ? (
-        <p className="weekly-rest-note">K závěru týdne nezbývá náhrada s určeným termínem.</p>
+        <p className="weekly-rest-note">{t.workWeek.noCompensationDue}</p>
       ) : (
         <>
           <p className="weekly-rest-line">{panel.outlook.remainingText}</p>
@@ -429,6 +460,18 @@ export type WorkWeekGraphViewProps = {
   onClockModeChange?: (mode: ClockMode) => void
   card?: DriverCardData | null
   initialFocusedDayUtc?: number | null
+  /** Pevný začátek zobrazeného týdne. Prázdný seznam dní pak kreslí stejnou osu. */
+  initialWeekStartMs?: number | null
+  /** Oznámí změnu týdne z navigace tohoto grafu. Bez callbacku zůstává ovládání místní. */
+  onDisplayedWeekChange?: (weekStartMs: number) => void
+  /** Panel týdenních odpočinků. Ve Vieweru zůstává zapnutý, simulátor ho může skrýt. */
+  showWeeklyRestPanel?: boolean
+  /** Položka legendy s nejvyšším denním nájezdem. Ve Vieweru zůstává. */
+  showDailyDistance?: boolean
+  /** Přepínač směn. Ve Vieweru zůstává. */
+  showShiftToggle?: boolean
+  /** Doplněk titulku, například rozlišení šachty. */
+  headingNote?: string
 }
 
 function getMarkersOnDay(markers: CountryMarker[], dayUtcMs: number, clockMode: ClockMode): CountryMarker[] {
@@ -465,12 +508,12 @@ function formatTimestamp(ms: number, mode: ClockMode): string {
   return formatClockDateTime(ms, mode)
 }
 
-function formatSlot(act: ParsedActivity): string {
-  return act.slot === 2 ? ' | slot 2' : ''
+function formatSlot(act: ParsedActivity, template: string): string {
+  return act.slot === 2 ? fill(template, { slot: 2 }) : ''
 }
 
-function formatRegistration(act: ParsedActivity): string {
-  return act.registration ? ` | RZ ${act.registration}` : ''
+function formatRegistration(act: ParsedActivity, template: string): string {
+  return act.registration ? fill(template, { plate: act.registration }) : ''
 }
 
 function formatTimeRange(startMs: number, endMs: number, mode: ClockMode): string {
@@ -487,11 +530,14 @@ function WorkWeekGraphLegend({
   t,
   distanceRecord,
   clockMode,
+  showDailyDistance = true,
 }: {
   t: { workWeek: { legendRest45h: string; legendRest24h: string; manualEntryLabel: string; outModeLegendLine: string } }
   distanceRecord: DailyDistanceRecord | null
   clockMode: ClockMode
+  showDailyDistance?: boolean
 }) {
+  const { locale } = useLanguage()
   return (
     <div className="work-week-graph-legend">
       {(Object.entries(ACTIVITY_STYLE) as [ActivityType, { color: string; strokeWidth: number }][]).map(
@@ -535,7 +581,7 @@ function WorkWeekGraphLegend({
         <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
           <line x1={0} y1={5.5} x2={22} y2={5.5} stroke="#25D366" strokeWidth={8} strokeLinecap="butt" />
         </svg>
-        <span className="work-week-graph-legend-label">režim osádky</span>
+        <span className="work-week-graph-legend-label">{t.workWeek.crewMode}</span>
       </span>
       <span className="work-week-graph-legend-item">
         <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
@@ -544,15 +590,17 @@ function WorkWeekGraphLegend({
         </svg>
         <span className="work-week-graph-legend-label">{t.workWeek.outModeLegendLine}</span>
       </span>
+      {showDailyDistance && (
       <span className="work-week-graph-legend-item">
         <span className="work-week-graph-legend-trophy" aria-hidden="true">🏆</span>
         <span className="work-week-graph-legend-label">
-          Nejvíce km/den:{' '}
+          {t.workWeek.mostKmPerDay}{' '}
           {distanceRecord
-            ? `${formatClockDate(distanceRecord.dayStartMs, clockMode)} · ${new Intl.NumberFormat('cs-CZ').format(distanceRecord.kilometers)} km`
+            ? `${formatClockDate(distanceRecord.dayStartMs, clockMode)} · ${new Intl.NumberFormat(locale).format(distanceRecord.kilometers)} ${t.workWeek.km}`
             : '—'}
         </span>
       </span>
+      )}
     </div>
   )
 }
@@ -622,6 +670,7 @@ function GraphBlock({
   narrowViewport = false,
   workShifts = [],
 }: GraphBlockProps) {
+  const { t } = useLanguage()
   const svgRef = useRef<SVGSVGElement>(null)
   const rowPressRef = useRef<{ x: number; y: number } | null>(null)
   const isDayDetail = singleDayUtc != null
@@ -803,7 +852,14 @@ function GraphBlock({
                   const bottomY = y + strokeW / 2 + MANUAL_UNDERLINE_WIDTH / 2
                   const crewY = bottomY + (act.isManualEntry ? MANUAL_UNDERLINE_WIDTH : 0)
                   return (
-                    <g key={i}>
+                    <g
+                      key={i}
+                      data-activity-type={act.type}
+                      data-start-ms={act.startMs}
+                      data-end-ms={act.endMs}
+                      data-manual={act.isManualEntry ? '1' : '0'}
+                      data-historical-slot={act.slot ?? ''}
+                    >
                       <line
                         x1={x1}
                         y1={y}
@@ -943,7 +999,7 @@ function GraphBlock({
                   className="graph-day-row-hit"
                   role="button"
                   tabIndex={0}
-                  aria-label={`Otevřít den ${day.dateStr}`}
+                  aria-label={fill(t.workWeek.openDay, { date: day.dateStr })}
                   onPointerDown={(event) => {
                     if (event.button !== 0) return
                     rowPressRef.current = { x: event.clientX, y: event.clientY }
@@ -1098,7 +1154,7 @@ function DayGraphRecordTables({
                             const label = (t.workWeek.activityTypes as Record<string, string>)[row.act.type] ?? ACTIVITY_TYPE_LABELS[row.act.type] ?? row.act.type
                             return (
                               <div key={`act-${row.act.startMs}-${row.act.endMs}-${index}`} className="work-week-graph-manual-item">
-                                {formatTimeRange(row.act.startMs, row.act.endMs, clockMode)} | {label} ({formatDuration(row.act.durationMinutes)}){formatRegistration(row.act)}{formatSlot(row.act)} [M]
+                                {formatTimeRange(row.act.startMs, row.act.endMs, clockMode)} | {label} ({formatDuration(row.act.durationMinutes)}){formatRegistration(row.act, t.workWeek.registrationMark)}{formatSlot(row.act, t.workWeek.slotMarker)} [M]
                               </div>
                             )
                           })
@@ -1168,9 +1224,9 @@ function DayGraphRecordTables({
                         const label = (t.workWeek.activityTypes as Record<string, string>)[act.type] ?? ACTIVITY_TYPE_LABELS[act.type] ?? act.type
                         return (
                           <div key={`${act.startMs}-${act.endMs}-${index}`} className="work-week-graph-manual-item">
-                            {formatTimeRange(act.startMs, act.endMs, clockMode)} | {label} ({formatDuration(act.durationMinutes)}){formatRegistration(act)}{formatSlot(act)}
+                            {formatTimeRange(act.startMs, act.endMs, clockMode)} | {label} ({formatDuration(act.durationMinutes)}){formatRegistration(act, t.workWeek.registrationMark)}{formatSlot(act, t.workWeek.slotMarker)}
                             {act.isCrew && !act.isManualEntry && (
-                              <span className="crew-mode-dot" title="režim osádky" aria-label="režim osádky" />
+                              <span className="crew-mode-dot" title={t.workWeek.crewMode} aria-label={t.workWeek.crewMode} />
                             )}
                           </div>
                         )
@@ -1210,8 +1266,8 @@ function DayGraphRecordTables({
                               href={mapsUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="Otevřít v Google Maps"
-                              aria-label={`Otevřít lokaci ${record.gpsLocation} v Google Maps`}
+                              title={t.workWeek.openInMaps}
+                              aria-label={fill(t.workWeek.openLocationInMaps, { place: record.gpsLocation })}
                             >
                               📍
                             </a>
@@ -1234,17 +1290,16 @@ function DayGraphRecordTables({
   )
 }
 
-export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, lastWithdrawalUtc, card2Data, loadUnloadEvents = [], ferryTrainEvents = [], outModeEvents = [], recordedGpsLocations = [], faultsAndEvents = [], symbolMap, onResetLoadUnload, embedded = false, onClose, clockMode = 'local', onClockModeChange, card, initialFocusedDayUtc = null }: WorkWeekGraphViewProps) {
+export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, lastWithdrawalUtc, card2Data, loadUnloadEvents = [], ferryTrainEvents = [], outModeEvents = [], recordedGpsLocations = [], faultsAndEvents = [], symbolMap, onResetLoadUnload, embedded = false, onClose, clockMode = 'local', onClockModeChange, card, initialFocusedDayUtc = null, initialWeekStartMs = null, onDisplayedWeekChange, showWeeklyRestPanel = true, showDailyDistance = true, showShiftToggle = true, headingNote }: WorkWeekGraphViewProps) {
   const { t } = useLanguage()
   const narrowViewport = useNarrowViewport()
   const dayNames = t.workWeek.dayNames
   const getInitialWeekStart = () => {
+    if (initialWeekStartMs != null) return initialWeekStartMs
     if (days.length > 0) return weekStartMs(days[days.length - 1]!.dateUtc, clockMode)
     return weekStartMs(Date.now(), clockMode)
   }
-  const [displayWeekStartMs, setDisplayWeekStartMs] = useState(() =>
-    initialFocusedDayUtc != null ? weekStartMs(initialFocusedDayUtc, clockMode) : getInitialWeekStart(),
-  )
+  const [displayWeekStartMs, setDisplayWeekStartMs] = useState(getInitialWeekStart)
   const [detailActive, setDetailActive] = useState(false)
   const [showShifts, setShowShifts] = useState(false)
   const workShifts = useMemo(
@@ -1255,7 +1310,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
     })) : []),
     [showShifts, card],
   )
-  const [focusedDayUtc, setFocusedDayUtc] = useState<number | null>(initialFocusedDayUtc)
+  const [focusedDayUtc, setFocusedDayUtc] = useState<number | null>(initialWeekStartMs != null ? null : initialFocusedDayUtc)
   const [dayPanStart, setDayPanStart] = useState(0)
   const [cardOverviewOpen, setCardOverviewOpen] = useState(false)
   const inspectActive = detailActive && !narrowViewport
@@ -1275,6 +1330,15 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
   }, [initialFocusedDayUtc, clockMode])
 
   useEffect(() => {
+    if (initialWeekStartMs != null) {
+      setDisplayWeekStartMs(initialWeekStartMs)
+      const current = focusedDayRef.current
+      if (current != null) {
+        const day = dayStartMs(current, clockMode)
+        if (day !== current) setFocusedDayUtc(day)
+      }
+      return
+    }
     const current = focusedDayRef.current
     if (current != null) {
       const day = dayStartMs(current, clockMode)
@@ -1283,7 +1347,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
       return
     }
     setDisplayWeekStartMs(getInitialWeekStart())
-  }, [days, clockMode])
+  }, [days, clockMode, initialWeekStartMs])
 
   useEffect(() => {
     setDayPanStart(0)
@@ -1308,9 +1372,13 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
     return () => window.removeEventListener('keydown', onKey)
   }, [cardOverviewOpen, focusedDayUtc])
 
-  const goPrevWeek = () => setDisplayWeekStartMs((ms) => addDays(ms, -7, clockMode))
-  const goNextWeek = () => setDisplayWeekStartMs((ms) => addDays(ms, 7, clockMode))
-  const goToday = () => setDisplayWeekStartMs(weekStartMs(Date.now(), clockMode))
+  const showWeek = (weekStart: number) => {
+    setDisplayWeekStartMs(weekStart)
+    onDisplayedWeekChange?.(weekStart)
+  }
+  const goPrevWeek = () => showWeek(addDays(displayWeekStartMs, -7, clockMode))
+  const goNextWeek = () => showWeek(addDays(displayWeekStartMs, 7, clockMode))
+  const goToday = () => showWeek(weekStartMs(Date.now(), clockMode))
 
   const dayBounds = useMemo(() => {
     if (days.length === 0) return null
@@ -1332,9 +1400,9 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
 
   const overlayClass = embedded ? 'work-week-graph-overlay is-embedded' : 'work-week-graph-overlay'
 
-  if (days.length === 0) {
+  if (days.length === 0 && initialWeekStartMs == null) {
     return (
-      <div className={overlayClass} onClick={embedded ? undefined : onClose}>
+      <div className={overlayClass} data-week-start={displayWeekStartMs} data-clock-mode={clockMode} onClick={embedded ? undefined : onClose}>
         <div className="work-week-graph-window" onClick={(e) => e.stopPropagation()}>
           {!embedded && <button type="button" className="work-week-graph-close" onClick={onClose}>×</button>}
           {loadUnloadEvents.length > 0 && onResetLoadUnload && (
@@ -1349,7 +1417,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
   }
 
   return (
-    <div className={overlayClass} onClick={embedded ? undefined : onClose}>
+    <div className={overlayClass} data-week-start={displayWeekStartMs} data-clock-mode={clockMode} onClick={embedded ? undefined : onClose}>
       <div className="work-week-graph-window" onClick={(e) => e.stopPropagation()}>
         {!embedded && (
           <button type="button" className="work-week-graph-close" onClick={onClose} aria-label={t.workWeek.close}>×</button>
@@ -1361,11 +1429,11 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
         )}
         <div className={focusedDayUtc != null ? 'work-week-graph-header is-day-focus' : 'work-week-graph-header'}>
           <h2 className="work-week-graph-title">
-            {cardOverviewOpen
-              ? 'Celý obsah karty'
+            {(cardOverviewOpen
+              ? t.workWeek.wholeCard
               : focusedDayUtc != null
                 ? `${dayNames[clockParts(focusedDayUtc, clockMode).weekday] ?? ''} ${formatClockDate(focusedDayUtc, clockMode)}`
-                : t.workWeek.weekGraphTitle}
+                : t.workWeek.weekGraphTitle) + (headingNote ? ` — ${headingNote}` : '')}
           </h2>
           <div className="work-week-graph-nav">
             {cardOverviewOpen ? (
@@ -1374,7 +1442,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                 className="work-week-graph-nav-btn graph-nav-back"
                 onClick={() => setCardOverviewOpen(false)}
               >
-                ← Zpět na týden
+                {t.workWeek.backToWeek}
               </button>
             ) : focusedDayUtc != null ? (
               <>
@@ -1383,16 +1451,16 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                   className="work-week-graph-nav-btn graph-nav-back"
                   onClick={() => setFocusedDayUtc(null)}
                 >
-                  ← Zpět na týden
+                  {t.workWeek.backToWeek}
                 </button>
                 <button
                   type="button"
                   className="work-week-graph-nav-btn graph-nav-step"
                   disabled={dayBounds != null && focusedDayUtc <= dayBounds.first}
                   onClick={() => focusDay(addDays(focusedDayUtc, -1, clockMode))}
-                  title="Předchozí den"
+                  title={t.workWeek.previousDay}
                 >
-                  ‹ Předchozí den
+                  {t.workWeek.previousDay}
                 </button>
                 <GraphSwipeNav
                   className="graph-period-strip graph-period-strip--day"
@@ -1400,7 +1468,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                   onNext={() => focusDay(addDays(focusedDayUtc, 1, clockMode))}
                   canPrev={dayBounds == null || focusedDayUtc > dayBounds.first}
                   canNext={dayBounds == null || focusedDayUtc < dayBounds.last}
-                  label="Přejeďte do stran na jiný den"
+                  label={t.workWeek.swipeDay}
                 >
                   <span className="graph-period-edge" aria-hidden="true">‹</span>
                   <span className="work-week-graph-nav-calendar">
@@ -1413,11 +1481,11 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                   className="work-week-graph-nav-btn graph-nav-step"
                   disabled={dayBounds != null && focusedDayUtc >= dayBounds.last}
                   onClick={() => focusDay(addDays(focusedDayUtc, 1, clockMode))}
-                  title="Následující den"
+                  title={t.workWeek.nextDay}
                 >
-                  Následující den ›
+                  {t.workWeek.nextDay}
                 </button>
-                <p className="graph-period-caption">Přejeďte do stran na jiný den</p>
+                <p className="graph-period-caption">{t.workWeek.swipeDay}</p>
               </>
             ) : (
               <>
@@ -1433,7 +1501,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                   className="graph-period-strip"
                   onPrev={goPrevWeek}
                   onNext={goNextWeek}
-                  label="Přejeďte do stran na jiný týden"
+                  label={t.workWeek.swipeWeek}
                 >
                   <span className="graph-period-edge" aria-hidden="true">‹</span>
                   <span className="work-week-graph-nav-calendar">
@@ -1453,9 +1521,9 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                   type="button"
                   className="work-week-graph-nav-btn work-week-graph-nav-today"
                   onClick={goToday}
-                  title="Přejít na aktuální týden"
+                  title={t.workWeek.todayTitle}
                 >
-                  Dnes
+                  {t.workWeek.today}
                 </button>
                 <button
                   type="button"
@@ -1465,14 +1533,14 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
                     setCardOverviewOpen(true)
                   }}
                 >
-                  Celý obsah karty
+                  {t.workWeek.wholeCard}
                 </button>
-                <p className="graph-period-caption">Přejeďte do stran na jiný týden</p>
+                <p className="graph-period-caption">{t.workWeek.swipeWeek}</p>
               </>
             )}
             {focusedDayUtc != null ? (
               <span className="graph-clock-mode-info" role="status">
-                {clockMode === 'utc' ? 'Graf zobrazen v UTC' : 'Graf zobrazen v místním čase'}
+                {clockMode === 'utc' ? t.workWeek.shownInUtc : t.workWeek.shownInLocal}
               </span>
             ) : (
               <TimeScaleSelect
@@ -1481,31 +1549,33 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
               />
             )}
             {!cardOverviewOpen && (
-            <div className="graph-toolbar" role="toolbar" aria-label="Nástroje grafu">
+            <div className="graph-toolbar" role="toolbar" aria-label={t.workWeek.graphTools}>
               {!narrowViewport && (
               <button
                 type="button"
                 className={detailActive ? 'work-week-graph-nav-btn is-tool-active' : 'work-week-graph-nav-btn'}
                 aria-pressed={detailActive}
                 onClick={() => setDetailActive((on) => !on)}
-                title="Zobrazit druh aktivity a trvání nad segmentem"
+                title={t.workWeek.showDetailTitle}
               >
-                Zobrazit detail
+                {t.workWeek.showDetail}
               </button>
               )}
+              {showShiftToggle && (
               <label className="graph-shift-toggle">
                 <input
                   type="checkbox"
                   checked={showShifts}
                   onChange={(event) => setShowShifts(event.target.checked)}
                 />
-                Zobrazit směny
+                {t.workWeek.showShifts}
               </label>
+              )}
             </div>
             )}
           </div>
           {focusedDayUtc == null && !cardOverviewOpen && (
-            <WorkWeekGraphLegend t={t} distanceRecord={distanceRecord} clockMode={clockMode} />
+            <WorkWeekGraphLegend t={t} distanceRecord={distanceRecord} clockMode={clockMode} showDailyDistance={showDailyDistance} />
           )}
         </div>
 
@@ -1516,14 +1586,14 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
             dayNames={dayNames}
             currentWeekStartMs={displayWeekStartMs}
             onSelectWeek={(weekStart) => {
-              setDisplayWeekStartMs(weekStart)
+              showWeek(weekStart)
               setFocusedDayUtc(null)
               setCardOverviewOpen(false)
             }}
           />
         ) : focusedDayUtc != null ? (
           <section className="day-view-card">
-            <WorkWeekGraphLegend t={t} distanceRecord={distanceRecord} clockMode={clockMode} />
+            <WorkWeekGraphLegend t={t} distanceRecord={distanceRecord} clockMode={clockMode} showDailyDistance={showDailyDistance} />
             <DayGraphPan panStartMinute={dayPanStart} onPanStartChange={setDayPanStart}>
               <GraphBlock
                 days={days}
@@ -1567,7 +1637,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
             className="graph-week-swipe"
             onPrev={goPrevWeek}
             onNext={goNextWeek}
-            label="Přejeďte do stran na jiný týden"
+            label={t.workWeek.swipeWeek}
           >
         <GraphBlock
           days={days}
@@ -1588,7 +1658,9 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
           workShifts={workShifts}
         />
 
-        <WeeklyRestPanel days={days} weekStartUtc={displayWeekStartMs} clockMode={clockMode} />
+        {showWeeklyRestPanel && (
+          <WeeklyRestPanel days={days} weekStartUtc={displayWeekStartMs} clockMode={clockMode} />
+        )}
 
 
         {card2Data != null && (

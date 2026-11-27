@@ -5,6 +5,7 @@ import { classifyRestCandidates } from '../analysis/restCandidates.ts'
 import { findRestIntervals } from '../analysis/restIntervals.ts'
 import { clockParts, formatClockDateTime, formatClockTime, type ClockMode } from '../lib/clock.ts'
 import type { Activity } from '../types/tacho.ts'
+import { cs, fill, formatDuration, type DayDrivingText } from '../translations.ts'
 
 export type DayDrivingActivity = BreakActivity & {
   isCrew?: boolean
@@ -33,10 +34,6 @@ export type DayDrivingRow = {
   presentation: 'metric' | 'note' | 'status'
 }
 
-const UNRELIABLE = 'Nelze spolehlivě vyhodnotit.'
-const CREW_BREAK = 'Podmíněně uznáno'
-const CREW_DETAIL = 'Přestávka je uznatelná za předpokladu, že vozidlo řídil druhý řidič a odpočívající řidič mu během této doby nepomáhal při řízení.'
-const PERIOD_LABEL = 'Doba řízení v pracovním období'
 const NINE_HOURS = 9 * 60 * 60 * 1000
 const TEN_HOURS = 10 * 60 * 60 * 1000
 /** Delší odpočinek se v tabulce nevypisuje jako přestávka. Není to denní ani týdenní kategorie. */
@@ -52,16 +49,21 @@ export function buildDayDrivingRows(input: {
   dayStartUtc: number
   dayEndUtc: number
   clockMode?: ClockMode
+  text?: DayDrivingText
+  hourUnit?: string
+  minuteUnit?: string
 }): DayDrivingRow[] {
   const clockMode = input.clockMode ?? 'utc'
+  const text = input.text ?? cs.workWeek.dayDriving
+  const duration = (ms: number) => formatDuration(ms, input.hourUnit ?? cs.workWeek.hourUnit, input.minuteUnit ?? cs.workWeek.minuteUnit)
   const periods = assessDrivingBreaks(input.activities)
   const relevant = periods.filter((period) => overlaps(period.startUtc, period.endUtc, input.dayStartUtc, input.dayEndUtc))
-  const shownBreaks = breakLines(relevant, input.activities, clockMode)
+  const shownBreaks = breakLines(relevant, input.activities, clockMode, duration)
   const daily = dailyDrivingPeriods(input.activities)
   const rows: DayDrivingRow[] = [
-    ...dailyRows(daily, input.activities, input.dayStartUtc, input.dayEndUtc, clockMode),
+    ...dailyRows(daily, input.activities, input.dayStartUtc, input.dayEndUtc, clockMode, text, duration),
     {
-      label: 'Bezpečnostní přestávky',
+      label: text.safetyBreaks,
       primary: shownBreaks.lengths.length > 0 ? shownBreaks.lengths.join(', ') : '—',
       detail: shownBreaks.ranges.length > 0 ? shownBreaks.ranges.join(', ') : null,
       value: shownBreaks.breaks.length > 0 ? shownBreaks.breaks.join(', ') : '—',
@@ -73,11 +75,11 @@ export function buildDayDrivingRows(input: {
     },
   ]
   const tone = resultTone(relevant)
-  const result = resultText(relevant)
+  const result = resultText(relevant, text)
   rows.push({
-    label: 'Výsledek přestávek v řízení',
+    label: text.breakResult,
     primary: result,
-    detail: resultDetail(relevant, tone),
+    detail: resultDetail(relevant, tone, text),
     value: result,
     tone,
     statusText: result,
@@ -87,9 +89,9 @@ export function buildDayDrivingRows(input: {
   })
   const closed = evaluated(relevant)
   if (closed.length > 0) {
-    const longest = lengthText(closed.reduce((max, period) => Math.max(max, period.drivingMs), 0))
+    const longest = duration(closed.reduce((max, period) => Math.max(max, period.drivingMs), 0))
     rows.push({
-      label: 'Nejdelší úsek řízení mezi přestávkami',
+      label: text.longestBetweenBreaks,
       primary: longest,
       detail: null,
       value: longest,
@@ -113,16 +115,16 @@ function resultTone(periods: readonly DrivingBreakPeriod[]): DayDrivingTone {
   return 'clear'
 }
 
-function resultText(periods: readonly DrivingBreakPeriod[]): string {
-  if (periods.some((period) => period.status === 'insufficient_data')) return UNRELIABLE
-  if (periods.some((period) => period.status === 'exceeded')) return 'Limit 4 h 30 min překročen.'
-  if (periods.some((period) => period.status === 'crew_break_conditional')) return CREW_BREAK
-  return 'V limitu 4 h 30 min.'
+function resultText(periods: readonly DrivingBreakPeriod[], text: DayDrivingText): string {
+  if (periods.some((period) => period.status === 'insufficient_data')) return text.unreliable
+  if (periods.some((period) => period.status === 'exceeded')) return text.limit430Exceeded
+  if (periods.some((period) => period.status === 'crew_break_conditional')) return text.crewBreak
+  return text.within430
 }
 
-function resultDetail(periods: readonly DrivingBreakPeriod[], tone: DayDrivingTone): string | null {
-  if (periods.some((period) => period.status === 'crew_break_conditional')) return CREW_DETAIL
-  if (tone === 'caution') return 'Cyklus řízení není uzavřen.'
+function resultDetail(periods: readonly DrivingBreakPeriod[], tone: DayDrivingTone, text: DayDrivingText): string | null {
+  if (periods.some((period) => period.status === 'crew_break_conditional')) return text.crewDetail
+  if (tone === 'caution') return text.cycleOpen
   return null
 }
 
@@ -130,6 +132,7 @@ function breakLines(
   periods: readonly DrivingBreakPeriod[],
   activities: readonly DayDrivingActivity[],
   clockMode: ClockMode,
+  duration: (ms: number) => string,
 ): { breaks: string[]; lengths: string[]; ranges: string[] } {
   const breaks: string[] = []
   const lengths: string[] = []
@@ -137,7 +140,7 @@ function breakLines(
   for (const period of periods) {
     if (period.qualifyingBreak == null) continue
     for (const [startUtc, endUtc] of breakWindows(period.qualifyingBreak, activities)) {
-      const length = lengthText(endUtc - startUtc)
+      const length = duration(endUtc - startUtc)
       const range = rangeText(startUtc, endUtc, clockMode)
       lengths.push(length)
       ranges.push(range)
@@ -200,6 +203,8 @@ function dailyRows(
   dayStartUtc: number,
   dayEndUtc: number,
   clockMode: ClockMode,
+  text: DayDrivingText,
+  duration: (ms: number) => string,
 ): DayDrivingRow[] {
   const overlapping = periods.filter((period) => overlaps(period.startUtc, period.endUtc ?? Number.POSITIVE_INFINITY, dayStartUtc, dayEndUtc))
   const dayHasDriving = activities.some(
@@ -207,11 +212,11 @@ function dailyRows(
   )
   if (overlapping.length === 0) {
     if (!dayHasDriving) return []
-    return [undecidedDailyRow(PERIOD_LABEL)]
+    return [undecidedDailyRow(text.periodLabel, text)]
   }
   return overlapping.map((period, index) => {
-    const label = overlapping.length === 1 ? PERIOD_LABEL : `${PERIOD_LABEL} ${index + 1}`
-    const shown = drivingDisplay(period, clockMode)
+    const label = overlapping.length === 1 ? text.periodLabel : `${text.periodLabel} ${index + 1}`
+    const shown = drivingDisplay(period, clockMode, text, duration)
     return {
       label,
       primary: shown.primary,
@@ -232,69 +237,71 @@ type DrivingStamp = { text: string; tone: DayDrivingTone; mark: DayDrivingMark }
 function drivingDisplay(
   period: DailyDrivingPeriod,
   clockMode: ClockMode,
+  text: DayDrivingText,
+  duration: (ms: number) => string,
 ): { primary: string; detail: string | null; status: DrivingStamp } {
   const alternatives = [...period.boundaryAlternatives].sort((left, right) => left.closingStartUtc - right.closingStartUtc)
   const span = period.drivingSpanMs
   if (alternatives.length > 1 && span != null) {
-    const primary = span.lowMs === span.highMs ? lengthText(span.lowMs) : `${lengthText(span.lowMs)} – ${lengthText(span.highMs)}`
+    const primary = span.lowMs === span.highMs ? duration(span.lowMs) : `${duration(span.lowMs)} – ${duration(span.highMs)}`
     const bands = alternatives.map((alternative) => lengthBand(alternative.drivingMs))
     const shared = bands[0] != null && bands.every((band) => band === bands[0])
     if (shared && bands[0] != null) {
-      const lines = alternatives.map((alternative) => `${rangeText(period.startUtc, alternative.closingStartUtc, clockMode)}: ${lengthText(alternative.drivingMs)}`)
-      return { primary, detail: lines.join('; '), status: lengthStamp(bands[0], false) }
+      const lines = alternatives.map((alternative) => `${rangeText(period.startUtc, alternative.closingStartUtc, clockMode)}: ${duration(alternative.drivingMs)}`)
+      return { primary, detail: lines.join('; '), status: lengthStamp(bands[0], false, text) }
     }
     const lines = alternatives.map((alternative) => {
       const band = lengthBand(alternative.drivingMs)
-      return `${rangeText(period.startUtc, alternative.closingStartUtc, clockMode)}: ${lengthText(alternative.drivingMs)}, ${bandPhrase(band)}`
+      return `${rangeText(period.startUtc, alternative.closingStartUtc, clockMode)}: ${duration(alternative.drivingMs)}, ${bandPhrase(band, text)}`
     })
     return {
       primary,
-      detail: `Varianty nemají stejnou délkovou kategorii. ${lines.join('; ')}.`,
-      status: unknownStamp(),
+      detail: fill(text.variantsDiffer, { lines: lines.join('; ') }),
+      status: unknownStamp(text),
     }
   }
   if (alternatives.length > 1 && period.uncertainties.includes('unknown_interval')) {
     return {
       primary: '—',
-      detail: 'Přesný rozsah součtů nelze určit, protože některá varianta obsahuje neznámý úsek.',
-      status: unknownStamp(),
+      detail: text.unknownSpan,
+      status: unknownStamp(text),
     }
   }
-  const status = singleStamp(period)
-  const primary = period.drivingMs == null ? '—' : lengthText(period.drivingMs)
+  const status = singleStamp(period, text)
+  const primary = period.drivingMs == null ? '—' : duration(period.drivingMs)
   const endUtc = period.endUtc
-  const range = endUtc == null ? `od ${formatClockDateTime(period.startUtc, clockMode)}` : rangeText(period.startUtc, endUtc, clockMode)
-  const open = !period.closed && period.uncertainties.includes('closing_rest_missing') && status.text !== UNKNOWN_PERIOD
+  const range = endUtc == null ? fill(text.fromTime, { time: formatClockDateTime(period.startUtc, clockMode) }) : rangeText(period.startUtc, endUtc, clockMode)
+  const open = !period.closed && period.uncertainties.includes('closing_rest_missing') && status.text !== text.unknownPeriod
   return {
     primary,
-    detail: open ? `${range}. Dosavadní stav. Období není uzavřeno.` : range,
+    detail: open ? fill(text.soFarOpen, { range }) : range,
     status,
   }
 }
 
-function singleStamp(period: DailyDrivingPeriod): DrivingStamp {
-  if (period.result !== 'up_to_9h' && period.result !== 'over_9h_up_to_10h' && period.result !== 'over_10h') return unknownStamp()
-  return lengthStamp(period.result, !period.closed && period.result === 'up_to_9h')
+function singleStamp(period: DailyDrivingPeriod, text: DayDrivingText): DrivingStamp {
+  if (period.result !== 'up_to_9h' && period.result !== 'over_9h_up_to_10h' && period.result !== 'over_10h') return unknownStamp(text)
+  return lengthStamp(period.result, !period.closed && period.result === 'up_to_9h', text)
 }
 
-function lengthStamp(band: LengthBand, openUnderNine: boolean): DrivingStamp {
+function lengthStamp(band: LengthBand, openUnderNine: boolean, text: DayDrivingText): DrivingStamp {
   if (band === 'up_to_9h') {
     return openUnderNine
-      ? { text: 'Běžná', tone: 'clear', mark: 'open' }
-      : { text: 'Běžná', tone: 'clear', mark: 'check' }
+      ? { text: text.regular, tone: 'clear', mark: 'open' }
+      : { text: text.regular, tone: 'clear', mark: 'check' }
   }
-  if (band === 'over_9h_up_to_10h') return { text: 'Prodloužená', tone: 'caution', mark: 'alarm' }
-  return { text: 'Překročení', tone: 'exceeded', mark: 'alert' }
+  if (band === 'over_9h_up_to_10h') return { text: text.extended, tone: 'caution', mark: 'alarm' }
+  return { text: text.exceeded, tone: 'exceeded', mark: 'alert' }
 }
 
-function unknownStamp(): DrivingStamp {
-  return { text: UNKNOWN_PERIOD, tone: 'undecided', mark: 'unknown' }
+function unknownStamp(text: DayDrivingText): DrivingStamp {
+  return { text: text.unknownPeriod, tone: 'undecided', mark: 'unknown' }
 }
 
-function bandPhrase(band: LengthBand): string {
-  if (band === 'up_to_9h') return 'do 9 h včetně'
-  if (band === 'over_9h_up_to_10h') return 'nad 9 h a do 10 h včetně'
-  return 'nad 10 h'
+function bandPhrase(band: LengthBand, text: DayDrivingText): string {
+  if (band === 'up_to_9h') return text.upTo9h
+  if (band === 'over_9h_up_to_10h') return text.over9to10
+  return text.over10h
 }
 
 function lengthBand(durationMs: number): 'up_to_9h' | 'over_9h_up_to_10h' | 'over_10h' {
@@ -303,16 +310,14 @@ function lengthBand(durationMs: number): 'up_to_9h' | 'over_9h_up_to_10h' | 'ove
   return 'over_10h'
 }
 
-const UNKNOWN_PERIOD = 'Nelze určit'
-
-function undecidedDailyRow(label: string): DayDrivingRow {
+function undecidedDailyRow(label: string, text: DayDrivingText): DayDrivingRow {
   return {
     label,
     primary: '—',
     detail: null,
-    value: `—. ${UNKNOWN_PERIOD}`,
+    value: `—. ${text.unknownPeriod}`,
     tone: 'undecided',
-    statusText: UNKNOWN_PERIOD,
+    statusText: text.unknownPeriod,
     mark: 'unknown',
     rule: 'article_6',
     presentation: 'status',
@@ -353,15 +358,6 @@ function recordSpan(activities: readonly DayDrivingActivity[]): { startUtc: numb
     startUtc: Math.min(...activities.map((activity) => activity.startUtc)),
     endUtc: Math.max(...activities.map((activity) => activity.endUtc)),
   }
-}
-
-function lengthText(durationMs: number): string {
-  const total = Math.max(0, Math.round(durationMs / 60_000))
-  const hours = Math.floor(total / 60)
-  const minutes = total % 60
-  if (hours === 0) return `${minutes} min`
-  if (minutes === 0) return `${hours} h`
-  return `${hours} h ${minutes} min`
 }
 
 function overlaps(startUtc: number, endUtc: number, otherStartUtc: number, otherEndUtc: number): boolean {

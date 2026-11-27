@@ -33,7 +33,7 @@ func main() {
 func cors(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Pcsc-Step")
 }
 
 func withCORS(next http.HandlerFunc) http.HandlerFunc {
@@ -47,21 +47,39 @@ func withCORS(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func writePcscError(w http.ResponseWriter, err error) {
-	var pcscErr *pcsc.Error
-	code := "open"
-	message := err.Error()
-	status := http.StatusBadGateway
-	if errors.As(err, &pcscErr) {
-		code = pcscErr.Code
-		message = pcscErr.Message
-		if code == "no_card" || code == "blocked" || code == "no_reader" {
-			status = http.StatusConflict
-		}
+func pcscStep(r *http.Request, fallback string) string {
+	step := pcsc.NormalizeStep(r.Header.Get("X-Pcsc-Step"))
+	if step == "" || step == "neznamy" {
+		return fallback
 	}
+	return step
+}
+
+func writePcscError(w http.ResponseWriter, err error) {
+	code := pcsc.ErrorCode(err)
+	message := "Požadavek na čtečku selhal."
+	step := ""
+	pcscCode := ""
+	var pcscErr *pcsc.Error
+	if errors.As(err, &pcscErr) {
+		if pcscErr.Message != "" {
+			message = pcscErr.Message
+		}
+		step = pcscErr.Step
+		pcscCode = pcscErr.Pcsc
+	}
+	status := pcsc.HTTPStatus(err)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": message})
+	payload := map[string]string{"error": code, "message": message}
+	if step != "" {
+		payload["step"] = step
+	}
+	if pcscCode != "" {
+		payload["pcsc"] = pcscCode
+	}
+	_ = json.NewEncoder(w).Encode(payload)
+	log.Printf("PC/SC chyba krok=%s kod=%s http=%d pcsc=%s", step, code, status, pcscCode)
 }
 
 func handlePcscOpen(w http.ResponseWriter, r *http.Request) {
@@ -69,12 +87,12 @@ func handlePcscOpen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST", http.StatusMethodNotAllowed)
 		return
 	}
-	if err := pcsc.Open(); err != nil {
-		log.Printf("PC/SC open: %v", err)
+	step := pcscStep(r, "open")
+	if err := pcsc.Open(step); err != nil {
 		writePcscError(w, err)
 		return
 	}
-	log.Printf("PC/SC open: spojení se čtečkou navázáno")
+	log.Printf("PC/SC open krok=%s: spojení se čtečkou navázáno", step)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -83,12 +101,13 @@ func handlePcscTransmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST", http.StatusMethodNotAllowed)
 		return
 	}
+	step := pcscStep(r, "transmit")
 	apdu, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 	if err != nil || len(apdu) == 0 {
 		http.Error(w, "prázdný APDU", http.StatusBadRequest)
 		return
 	}
-	response, err := pcsc.Transmit(apdu)
+	response, err := pcsc.Transmit(step, apdu)
 	if err != nil {
 		writePcscError(w, err)
 		return
@@ -102,8 +121,12 @@ func handlePcscClose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST", http.StatusMethodNotAllowed)
 		return
 	}
-	pcsc.Close()
-	log.Printf("PC/SC close: spojení uvolněno")
+	step := pcscStep(r, "close")
+	if err := pcsc.Close(step); err != nil {
+		writePcscError(w, err)
+		return
+	}
+	log.Printf("PC/SC close krok=%s: spojení uvolněno", step)
 	w.WriteHeader(http.StatusNoContent)
 }
 
