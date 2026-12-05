@@ -1,5 +1,6 @@
 export type CardReaderErrorCode =
   | 'unsupported'
+  | 'pcsc_unavailable'
   | 'denied'
   | 'open'
   | 'blocked'
@@ -14,7 +15,7 @@ export const PCSC_UNAVAILABLE_MESSAGE =
   'Na tomto počítači se karta čte přes systémovou službu čtečky (PC/SC). Služba na adrese 127.0.0.1:8787 nyní neběží, proto se čtení nespustilo. Spusťte aplikaci včetně místní služby a akci zopakujte. Ostatní programy, které čtečku používají, před čtením ukončete.'
 
 export const USB_BLOCKED_MESSAGE =
-  'Prohlížeč čtečku rozpoznal, ale z bezpečnostních důvodů k ní webové stránce přístup nepovolil. V telefonu kartu stáhněte na počítači a soubor sem nahrajte.'
+  'Prohlížeč čtečku rozpoznal, ale z bezpečnostních důvodů k ní webové stránce přístup nepovolil. Ve Windows lze použít tlačítko Stažení dat s místní službou PC/SC.'
 
 export const NO_CARD_MESSAGE =
   'Ve čtečce není karta. Vložte kartu řidiče čipem napřed a čtení spusťte až potom.'

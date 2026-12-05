@@ -18,12 +18,15 @@ export function ComplianceReviewView({
   activities,
   nowUtc,
   onOpenDay,
+  clockMode,
+  onClockModeChange,
 }: {
   activities: readonly Activity[]
   nowUtc: number
   onOpenDay?: (atUtc: number) => void
+  clockMode: ClockMode
+  onClockModeChange: (mode: ClockMode) => void
 }) {
-  const [clockMode, setClockMode] = useState<ClockMode>('local')
   const [periodMode, setPeriodMode] = useState<CompliancePeriodMode>('recent')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
@@ -37,7 +40,7 @@ export function ComplianceReviewView({
   const review = useMemo(() => {
     const periodKey =
       period.mode === 'custom' ? `custom:${period.fromUtc}:${period.toUtc}` : period.mode
-    const settingsKey = `${session?.revision ?? 'na'}:${clockMode}:${periodKey}:${nowUtc}:ferry${session?.card?.specificConditions?.length ?? 0}:loc${session?.card?.locations?.length ?? 'x'}:edge${session?.card?.cardPresentEdges?.length ?? 'x'}`
+    const settingsKey = `${session?.revision ?? 'na'}:${clockMode}:${periodKey}:${nowUtc}:ferry${session?.card?.specificConditions?.length ?? 0}:loc${session?.card?.locations?.length ?? 'x'}:edge${session?.card?.cardPresentEdges?.length ?? 'x'}:vu${session?.card?.vehicleUses?.length ?? 'x'}`
     return getAnalytics('complianceReview', settingsKey, () =>
       buildComplianceReview({
         activities,
@@ -47,6 +50,7 @@ export function ComplianceReviewView({
         specificConditions: session?.card?.specificConditions,
         locations: session?.card?.locations,
         cardPresentEdges: session?.card?.cardPresentEdges,
+        vehicleUses: session?.card?.vehicleUses,
       }),
     )
   }, [activities, nowUtc, clockMode, period, getAnalytics, session])
@@ -105,7 +109,7 @@ export function ComplianceReviewView({
         <p className="compliance-period">{review.periodText}</p>
         <label className="compliance-clock">
           Časy
-          <select value={clockMode} onChange={(event) => setClockMode(event.target.value as ClockMode)}>
+          <select value={clockMode} data-clock-mode={clockMode} onChange={(event) => onClockModeChange(event.target.value as ClockMode)}>
             <option value="local">Místní čas</option>
             <option value="utc">UTC</option>
           </select>

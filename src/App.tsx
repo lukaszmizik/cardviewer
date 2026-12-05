@@ -7,12 +7,13 @@ import { WorkPeriodsPage } from './pages/WorkPeriodsPage'
 import type { DriverCardData } from './types/tacho'
 import type { AppTab } from './types/navigation'
 import { forgetStoredCards, type LoadedCardFile } from './lib/recentFiles'
-import { dayStartMs } from './lib/clock'
+import { dayStartMs, DEFAULT_CLOCK_MODE, type ClockMode } from './lib/clock'
 import { CardSessionProvider, useCardSession } from './context/CardSessionContext'
 
 function AppShell() {
   const { card, ingestLoadedCard, clearSessions } = useCardSession()
   const [currentTab, setCurrentTab] = useState<AppTab>('dashboard')
+  const [clockMode, setClockMode] = useState<ClockMode>(DEFAULT_CLOCK_MODE)
   const [graphDayUtc, setGraphDayUtc] = useState<number | null>(null)
   const [loadedFile, setLoadedFile] = useState<LoadedCardFile | null>(null)
   const loadEpoch = useRef(0)
@@ -46,7 +47,7 @@ function AppShell() {
   }
 
   function openGraphOnDay(atUtc: number) {
-    setGraphDayUtc(dayStartMs(atUtc, 'local'))
+    setGraphDayUtc(dayStartMs(atUtc, clockMode))
     setCurrentTab('graph')
   }
 
@@ -55,7 +56,7 @@ function AppShell() {
   }
 
   return (
-    <Layout currentTab={currentTab} onTabChange={changeTab} card={card}>
+    <Layout currentTab={currentTab} onTabChange={changeTab} card={card} clockMode={clockMode} onClockModeChange={setClockMode}>
       <div hidden={currentTab !== 'dashboard'}>
         <Dashboard
           card={card}
@@ -70,13 +71,13 @@ function AppShell() {
         />
       </div>
       <div hidden={currentTab !== 'graph'}>
-        <GraphPage data={card} onUploadCard={() => setCurrentTab('dashboard')} focusedDayUtc={graphDayUtc} />
+        <GraphPage data={card} onUploadCard={() => setCurrentTab('dashboard')} focusedDayUtc={graphDayUtc} clockMode={clockMode} onClockModeChange={setClockMode} />
       </div>
       <div hidden={currentTab !== 'work-periods'}>
-        <WorkPeriodsPage card={card} />
+        <WorkPeriodsPage card={card} clockMode={clockMode} onClockModeChange={setClockMode} />
       </div>
       <div hidden={currentTab !== 'compliance'}>
-        <CompliancePage card={card} onOpenDay={openGraphOnDay} />
+        <CompliancePage card={card} onOpenDay={openGraphOnDay} clockMode={clockMode} onClockModeChange={setClockMode} />
       </div>
     </Layout>
   )

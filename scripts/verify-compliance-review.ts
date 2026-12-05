@@ -553,6 +553,30 @@ test('automatický záznam typu 4 a 5 povinnost splní a GNSS ani hranice ji nen
   assert.equal(replaced[0]?.reviewStatus, 'proven')
 })
 
+test('END se sekundami v minutě hranice není prokázaný přestupek', () => {
+  const markedAt = SHIFT_END + 36 * 1000
+  const findings = countryFindings(closedShift(), [
+    place('start', 'start_country', 0, SHIFT),
+    place('end', 'end_country', 1, markedAt),
+  ])
+  assert.equal(findings.some((finding) => finding.reviewStatus === 'proven' || finding.severity === 'violation'), false)
+  assert.deepEqual(findings.map((finding) => [finding.id, finding.reviewStatus, finding.title]), [
+    [`country:end_country_assignment_uncertain:${SHIFT}`, 'needs_verification', 'Cílová země vyžaduje ověření'],
+  ])
+  assert.equal(findings[0]?.actualText, 'Čas značky a konec použitý kontrolou se v UTC včetně sekund neshodují')
+})
+
+test('chybějící END při spolehlivé hranici zůstává prokázaný nález i vedle značky z jiného dne', () => {
+  const findings = countryFindings(closedShift(), [
+    place('start', 'start_country', 0, SHIFT),
+    place('other-day', 'end_country', 1, SHIFT_END + 24 * HOUR),
+  ])
+  assert.deepEqual(findings.map((finding) => [finding.id, finding.reviewStatus, finding.severity]), [
+    [`country:missing_end_country:${SHIFT}`, 'proven', 'violation'],
+  ])
+  assert.equal(findings[0]?.title, 'Chybí cílová země')
+})
+
 test('ruční zadání mimo hranici směny vyžaduje ověření', () => {
   const findings = countryFindings(closedShift(), [
     place('manual', 'start_country', 2, SHIFT + 4 * HOUR),

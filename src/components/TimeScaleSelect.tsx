@@ -14,6 +14,7 @@ export function TimeScaleSelect({ value, onChange }: TimeScaleSelectProps) {
       <select
         className="time-scale-select-field"
         value={value}
+        data-clock-mode={value}
         onChange={(event) => onChange(event.target.value as ClockMode)}
         aria-label={t.workWeek.timeScaleAria}
       >

@@ -442,6 +442,8 @@ function dayHasInsertedCard(day: DddDailyRecord): boolean {
  * Jednotka 1. generace zapisuje jen do starého souboru, jednotka 2. generace do nového.
  * Den, který je jen v jednom z nich, se nesmí zahodit. Když jsou zapsané oba a liší se,
  * platí ten, ve kterém byla karta opravdu ve vozidle, jinak bohatší záznam.
+ * Stejná minuta a slot se nezapočítají dvakrát. Explicitní ruční činnost má přednost
+ * před záznamem „neznámá“ v druhé generaci.
  */
 function mergeActivityDays(card: DddParserCardJson): DddDailyRecord[] {
   const byDay = new Map<number, DddDailyRecord>()
@@ -453,23 +455,56 @@ function mergeActivityDays(card: DddParserCardJson): DddDailyRecord[] {
       byDay.set(key, day)
       return
     }
-    const existingInserted = dayHasInsertedCard(existing)
-    const incomingInserted = dayHasInsertedCard(day)
-    if (existingInserted !== incomingInserted) {
-      if (incomingInserted) byDay.set(key, day)
-      return
-    }
-    const existingCount = existing.activity_change_info?.length ?? 0
-    const incomingCount = day.activity_change_info?.length ?? 0
-    if (incomingCount !== existingCount) {
-      if (incomingCount > existingCount) byDay.set(key, day)
-      return
-    }
-    if (incomingIsGen2) byDay.set(key, day)
+    const winner = pickActivityDay(existing, day, incomingIsGen2)
+    const loser = winner === day ? existing : day
+    byDay.set(key, preferManualOverUnknown(winner, loser))
   }
   for (const day of card.card_driver_activity_1?.decoded_activity_daily_records ?? []) take(day, false)
   for (const day of card.card_driver_activity_2?.decoded_activity_daily_records ?? []) take(day, true)
   return [...byDay.values()]
+}
+
+function pickActivityDay(existing: DddDailyRecord, incoming: DddDailyRecord, incomingIsGen2: boolean): DddDailyRecord {
+  const existingInserted = dayHasInsertedCard(existing)
+  const incomingInserted = dayHasInsertedCard(incoming)
+  if (existingInserted !== incomingInserted) return incomingInserted ? incoming : existing
+  const existingCount = existing.activity_change_info?.length ?? 0
+  const incomingCount = incoming.activity_change_info?.length ?? 0
+  if (incomingCount !== existingCount) return incomingCount > existingCount ? incoming : existing
+  return incomingIsGen2 ? incoming : existing
+}
+
+function activityChangeKey(change: DddActivityChange): string {
+  const slot = change.driver === false ? 2 : 1
+  return `${slot}:${change.minutes ?? 0}`
+}
+
+function isExplicitManualChange(change: DddActivityChange): boolean {
+  return change.card_present === false && change.team === true
+}
+
+function isUnknownAbsentChange(change: DddActivityChange): boolean {
+  return change.card_present === false && change.team !== true
+}
+
+function preferManualOverUnknown(winner: DddDailyRecord, other: DddDailyRecord): DddDailyRecord {
+  const manualByKey = new Map<string, unknown>()
+  for (const raw of other.activity_change_info ?? []) {
+    const change = normalizeActivityChange(raw)
+    if (change == null || !isExplicitManualChange(change)) continue
+    manualByKey.set(activityChangeKey(change), raw)
+  }
+  if (manualByKey.size === 0) return winner
+  let replaced = false
+  const activityChangeInfo = (winner.activity_change_info ?? []).map((raw) => {
+    const change = normalizeActivityChange(raw)
+    if (change == null || !isUnknownAbsentChange(change)) return raw
+    const manual = manualByKey.get(activityChangeKey(change))
+    if (manual == null) return raw
+    replaced = true
+    return manual
+  })
+  return replaced ? { ...winner, activity_change_info: activityChangeInfo } : winner
 }
 
 /**
@@ -513,15 +548,19 @@ function cardIsPresent(change: DddActivityChange): boolean {
 }
 
 /**
- * Ruční záznam je činnost bez vložené karty, která má na kartě konkrétní konec.
+ * Vyjmutá karta a bit c = 1: ručně zadaná činnost.
+ * Bit c = 0 je neznámá činnost už od tohoto záznamu, ne uložený kód.
  * Otevřený úsek bez další změny ruční záznam není.
  */
 function isExplicitManualEntry(current: SlotChange, next: SlotChange | undefined): boolean {
-  if (cardIsPresent(current.change)) return false
+  if (cardIsPresent(current.change) || current.change.team !== true) return false
   return next != null
 }
 
-/** Stejný slot, stejná činnost a pořád bez karty — záznam v mezeře jen pokračuje. */
+/**
+ * Stejný slot, stejná činnost a pořád bez karty.
+ * Shoda kódů před a po mezeře sama její průběh nedokládá.
+ */
 function sameAbsentActivity(current: SlotChange, next: SlotChange): boolean {
   return (
     !cardIsPresent(current.change) &&
@@ -659,7 +698,7 @@ function mapActivities(card: DddParserCardJson): Activity[] {
     if (sharesTimestamp) {
       // Dřívější záznam ve stejné minutě se neprotahuje přes pozdější. Pořadí v kartě zůstává.
       endUtc = startUtc
-    } else if (nextLater && spansUnrecordedDays(current, nextLater, dayMs) && !sameAbsentActivity(current, nextLater)) {
+    } else if (nextLater && spansUnrecordedDays(current, nextLater, dayMs)) {
       const recordedUntil = current.dayStart + dayMs
       const nextUtc = changeTime(nextLater)
       if (recordedUntil > startUtc && recordedUntil < nextUtc) {
@@ -778,7 +817,7 @@ export function mapHolderTimelineSegments(card: DddParserCardJson): {
     let unknownUntil: number | null = null
     if (sharesTimestamp) {
       endUtc = startUtc
-    } else if (nextLater && spansUnrecordedDays(current, nextLater, TIMELINE_DAY_MS) && !sameAbsentActivity(current, nextLater)) {
+    } else if (nextLater && spansUnrecordedDays(current, nextLater, TIMELINE_DAY_MS)) {
       const recordedUntil = current.dayStart + TIMELINE_DAY_MS
       const nextUtc = changeTime(nextLater)
       if (recordedUntil > startUtc && recordedUntil < nextUtc) {
@@ -894,7 +933,7 @@ export function diagnoseHolderAbsentLongSpans(
     let endUtc = nextLater ? changeTime(nextLater) : current.dayStart + dayMs
     if (sharesTimestamp) {
       endUtc = startUtc
-    } else if (nextLater && spansUnrecordedDays(current, nextLater, dayMs) && !sameAbsentActivity(current, nextLater)) {
+    } else if (nextLater && spansUnrecordedDays(current, nextLater, dayMs)) {
       const recordedUntil = current.dayStart + dayMs
       const nextUtc = changeTime(nextLater)
       if (recordedUntil > startUtc && recordedUntil < nextUtc) {
@@ -916,7 +955,7 @@ export function diagnoseHolderAbsentLongSpans(
     if (nextLater != null) {
       spansFlag = spansUnrecordedDays(current, nextLater, dayMs)
       sameAbsent = sameAbsentActivity(current, nextLater)
-      if (spansFlag && !sameAbsent) {
+      if (spansFlag) {
         const recordedUntil = current.dayStart + dayMs
         const nextUtc = changeTime(nextLater)
         wouldUnknown = recordedUntil > startUtc && recordedUntil < nextUtc
@@ -1017,8 +1056,8 @@ export function mapperUnknownGapFlags(
     spansUnrecordedDays: spans,
     sameAbsentActivityAtAnchors: sameAbsent,
     unknownGapGeometryEligible,
-    unknownGapSuppressedBySameAbsentActivity: unknownGapGeometryEligible && sameAbsent,
-    unknownGapEmittedByMapper: unknownGapGeometryEligible && !sameAbsent,
+    unknownGapSuppressedBySameAbsentActivity: false,
+    unknownGapEmittedByMapper: unknownGapGeometryEligible,
   }
 }
 
@@ -1047,7 +1086,32 @@ function registrationPlate(value: string | null | undefined): string | null {
   return plate ? plate : null
 }
 
-/** Značka z období, kdy byla karta ve vozidle. Při překryvu bere novější záznam. */
+const ACTIVITY_MINUTE_MS = 60_000
+
+function minuteIndex(ms: number): number {
+  return Math.floor(ms / ACTIVITY_MINUTE_MS)
+}
+
+/**
+ * Činnost je uložená po minutách, použití vozidla po sekundách.
+ * Použití pokrývá činnost, když zasahuje její první i poslední minutu.
+ * Samotný překryv kratšího úseku značku celé činnosti nedokládá.
+ */
+function vehicleUseCoversActivity(use: { first: number; last: number }, act: Activity): boolean {
+  if (act.endUtc <= act.startUtc || use.last <= use.first) return false
+  const startsInOpeningMinute = minuteIndex(use.first) === minuteIndex(act.startUtc) && use.first < act.endUtc
+  const startCovered = use.first <= act.startUtc || startsInOpeningMinute
+  const endsInClosingMinute = minuteIndex(use.last) === minuteIndex(act.endUtc - 1) && use.last > act.startUtc
+  const endCovered = use.last >= act.endUtc || endsInClosingMinute
+  return startCovered && endCovered
+}
+
+/** Vyjmutá karta je neznámá činnost nebo ruční záznam. Překryv času sám o sobě značku nedokládá. */
+function cardWasInserted(act: Activity): boolean {
+  return act.kind !== 'unknown' && act.isManualEntry !== true
+}
+
+/** Značka jen u vložené karty a jen z použití, které činnost v minutách pokrývá. Při více záznamech bere novější. */
 function assignVehicleRegistrations(activities: Activity[], card: DddParserCardJson): Activity[] {
   const uses = mergeByTime(
     card.card_vehicles_used_2?.card_vehicle_records,
@@ -1064,9 +1128,10 @@ function assignVehicleRegistrations(activities: Activity[], card: DddParserCardJ
     )
 
   return activities.map((act) => {
-    const overlapping = uses.filter((record) => act.startUtc < record.last && act.endUtc > record.first)
-    const containing = overlapping.filter((record) => act.startUtc >= record.first && act.startUtc < record.last)
-    const chosen = (containing.length > 0 ? containing : overlapping).sort((a, b) => b.first - a.first)[0]
+    if (!cardWasInserted(act)) return act
+    const chosen = uses
+      .filter((record) => vehicleUseCoversActivity(record, act))
+      .sort((left, right) => right.first - left.first)[0]
     return chosen ? { ...act, registration: chosen.plate } : act
   })
 }

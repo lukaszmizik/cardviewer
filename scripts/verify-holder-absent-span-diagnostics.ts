@@ -22,26 +22,30 @@ function day(isoDate: string, changes: object[]) {
   }
 }
 
-test('mezerová absent bridge: sameAbsentActivity, bez unknown', () => {
+test('shoda kódů přes mezeru úsek na půlnoci utne a unknown vznikne', () => {
   const start = Date.parse('2024-10-28T16:47:00.000Z')
-  const endDay = Date.parse('2024-12-28T00:00:00.000Z')
-  const rows = diagnoseHolderAbsentLongSpansFromParserJson(
-    cardJson([
-      day('2024-10-28T00:00:00.000Z', [
-        { driver: true, card_present: false, work_type: 0, minutes: 16 * 60 + 47 },
-      ]),
-      day('2024-12-28T00:00:00.000Z', [
-        { driver: true, card_present: false, work_type: 0, minutes: 0 },
-      ]),
+  const midnight = Date.parse('2024-10-29T00:00:00.000Z')
+  const source = cardJson([
+    day('2024-10-28T00:00:00.000Z', [
+      { driver: true, card_present: false, work_type: 0, minutes: 16 * 60 + 47 },
     ]),
-  )
-  const hit = rows.find((row) => row.startUtc === start && row.endUtc === endDay)
+    day('2024-12-28T00:00:00.000Z', [
+      { driver: true, card_present: false, work_type: 0, minutes: 0 },
+    ]),
+  ])
+  const rows = diagnoseHolderAbsentLongSpansFromParserJson(source, MINUTE)
+  const hit = rows.find((row) => row.startUtc === start)
   assert.ok(hit)
+  assert.equal(hit.endUtc, midnight)
   assert.equal(hit.spansUnrecordedDays, true)
   assert.equal(hit.sameAbsentActivity, true)
-  assert.equal(hit.wouldCreateUnknownWithoutSameAbsentException, false)
+  assert.equal(hit.wouldCreateUnknownWithoutSameAbsentException, true)
   assert.equal(hit.dailyRecordsStrictlyBetweenDayStarts, 0)
   assert.equal(hit.dayStartDiffCalendarDays, 61)
+  assert.equal(
+    diagnoseHolderAbsentLongSpansFromParserJson(source).some((row) => row.startUtc === start && row.endUtc === Date.parse('2024-12-28T00:00:00.000Z')),
+    false,
+  )
 })
 
 test('bez sameAbsentActivity: wouldCreateUnknown true (zkrácení na konec dne)', () => {
@@ -98,9 +102,8 @@ test('DEV report bez PII a s highlight štítkem', () => {
       ]),
     ]),
   )
-  assert.match(report, /highlight 2024-10-28\/12-28/)
-  assert.match(report, /sourceActivityId=act-0/)
-  assert.match(report, /sameAbsentActivity=true/)
+  assert.match(report, /Žádné absent úseky delší než 24 h/)
+  assert.doesNotMatch(report, /highlight 2024-10-28\/12-28/)
   assert.doesNotMatch(report, /card_number|holder_surname|SPZ/i)
 })
 

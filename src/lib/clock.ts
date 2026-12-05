@@ -1,5 +1,8 @@
 export type ClockMode = 'local' | 'utc'
 
+/** První otevření bez volby uživatele. Místní čas jen po výslovném přepnutí. */
+export const DEFAULT_CLOCK_MODE: ClockMode = 'utc'
+
 export const DAY_MS = 24 * 3600 * 1000
 
 function pad(n: number): string {

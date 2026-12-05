@@ -69,7 +69,7 @@ test('unknownGapGeometryEligible řídí se changeTime start anchoru, ne startUt
   assert.equal(gap.unknownGapGeometryEligible, true)
 })
 
-test('absent-card REST — stejné krajní změny, bridge bez mapper unknown', () => {
+test('absent-card — stejné krajní kódy mezeru nevyplní', () => {
   const gaps = deriveDailyRecordCoverageGapsFromParserJson(
     cardJson([
       day('2024-10-28T00:00:00.000Z', [
@@ -84,8 +84,8 @@ test('absent-card REST — stejné krajní změny, bridge bez mapper unknown', (
   assert.equal(gap.spansUnrecordedDays, true)
   assert.equal(gap.sameAbsentActivityAtAnchors, true)
   assert.equal(gap.unknownGapGeometryEligible, true)
-  assert.equal(gap.unknownGapSuppressedBySameAbsentActivity, true)
-  assert.equal(gap.unknownGapEmittedByMapper, false)
+  assert.equal(gap.unknownGapSuppressedBySameAbsentActivity, false)
+  assert.equal(gap.unknownGapEmittedByMapper, true)
   assert.equal(gap.startAnchorSourceActivityId, 'act-0')
   assert.equal(gap.endAnchorSourceActivityId, 'act-1')
 })

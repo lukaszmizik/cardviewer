@@ -29,7 +29,7 @@ function mapCard(changes: object[]) {
 test('formát diagnostického výstupu obsahuje požadované sekce', () => {
   const card = mapCard([
     { driver: true, card_present: true, work_type: 3, minutes: 0 },
-    { driver: true, card_present: false, work_type: 0, minutes: 120 },
+    { driver: true, team: true, card_present: false, work_type: 0, minutes: 120 },
     { driver: true, card_present: true, work_type: 3, minutes: 240 },
   ])
   const report = diagnoseWorkPeriodsFromCard(card)

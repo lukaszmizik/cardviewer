@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { DriverCardData } from '../types/tacho'
 import { WorkWeekGraphView } from '../WorkWeekGraphView'
 import { cardToGraph } from '../utils/cardToGraph'
@@ -10,10 +10,11 @@ type GraphViewProps = {
   data: DriverCardData | null
   onUploadCard: () => void
   focusedDayUtc?: number | null
+  clockMode: ClockMode
+  onClockModeChange: (mode: ClockMode) => void
 }
 
-export function GraphView({ data, onUploadCard, focusedDayUtc = null }: GraphViewProps) {
-  const [clockMode, setClockMode] = useState<ClockMode>('local')
+export function GraphView({ data, onUploadCard, focusedDayUtc = null, clockMode, onClockModeChange }: GraphViewProps) {
   const { getAnalytics } = useCardSession()
 
   const graph = useMemo(() => {
@@ -51,7 +52,7 @@ export function GraphView({ data, onUploadCard, focusedDayUtc = null }: GraphVie
         embedded
         onClose={onUploadCard}
         clockMode={clockMode}
-        onClockModeChange={setClockMode}
+        onClockModeChange={onClockModeChange}
         card={data}
         initialFocusedDayUtc={focusedDayUtc}
       />

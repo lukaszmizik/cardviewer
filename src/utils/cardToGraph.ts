@@ -1,8 +1,7 @@
 import type { DriverCardData, Activity, ActivityKind, Location, ComplianceViolation } from '../types/tacho'
 import type { CountryMarker, ParsedActivity, ActivityType, DayData } from '../workWeekTxtParser'
 import { activitiesByDay, expandToWeeksContainingData } from '../workWeekTxtParser'
-import type { ClockMode } from '../lib/clock'
-import { clockParts } from '../lib/clock'
+import { clockParts, DEFAULT_CLOCK_MODE, type ClockMode } from '../lib/clock'
 import type {
   FaultOrEvent,
   ManualEntrySegment,
@@ -107,7 +106,10 @@ function chainExclusive(list: ParsedActivity[]): ParsedActivity[] {
   return out
 }
 
-/** Prezentační osa: 1 minuta = 1 čára. Původní DriverCardData.activities se nemění. */
+/**
+ * Prezentační osa: 1 minuta = 1 čára. Původní DriverCardData.activities se nemění.
+ * Šedá neznámá vyplní jen úsek bez doložené činnosti a známou činnost z druhého slotu nepřekryje.
+ */
 function exclusiveParsedTimeline(activities: ParsedActivity[]): ParsedActivity[] {
   const vehicleExclusive = chainExclusive(activities.filter((act) => isVehicleUnitParsed(act)))
   const others = activities.filter((act) => !isVehicleUnitParsed(act))
@@ -305,13 +307,9 @@ function annotateRestSpans(days: DayData[]) {
   }
 }
 
-export function cardToGraph(card: DriverCardData, clockMode: ClockMode = 'local'): CardGraphModel {
+export function cardToGraph(card: DriverCardData, clockMode: ClockMode = DEFAULT_CLOCK_MODE): CardGraphModel {
   const useLocalTime = clockMode === 'local'
-  const parsed = exclusiveParsedTimeline(
-    card.activities
-      .filter((act) => act.slot !== 2 || act.isManualEntry === true || act.kind !== 'unknown')
-      .map(toParsedActivity),
-  )
+  const parsed = exclusiveParsedTimeline(card.activities.map(toParsedActivity))
   const byDay = activitiesByDay(parsed, { useLocalTime })
   const referenceMs = parsed[0]?.startMs ?? Date.now()
   const fallbackCountry = card.issuingCountry ?? card.nationality ?? 'CZ'

@@ -19,6 +19,7 @@ import {
   type WorkPeriodPresentationItem,
 } from '../presentation/workPeriodOverview'
 import { useCardSession } from '../context/CardSessionContext'
+import { TimeScaleSelect } from '../components/TimeScaleSelect'
 
 const KIND_LABEL: Record<string, string> = {
   driving: 'Řízení',
@@ -30,6 +31,8 @@ const KIND_LABEL: Record<string, string> = {
 
 type WorkPeriodsPageProps = {
   card: DriverCardData | null
+  clockMode: ClockMode
+  onClockModeChange: (mode: ClockMode) => void
 }
 
 function boundaryLabel(reliability: BoundaryReliability): string {
@@ -45,12 +48,12 @@ const EVIDENCE_LABEL: Record<string, string> = {
   unknown_affected: 'Unknown v intervalu odpočinku',
 }
 
-function restPartLine(part: SeparatingRestPartView, index: number, many: boolean): string {
+function restPartLine(part: SeparatingRestPartView, index: number, many: boolean, clockMode: ClockMode): string {
   const label = many ? `část ${index + 1}: ` : ''
-  return `${label}${formatClockDateTime(part.startUtc, 'local')} – ${formatClockDateTime(part.endUtc, 'local')}`
+  return `${label}${formatClockDateTime(part.startUtc, clockMode)} – ${formatClockDateTime(part.endUtc, clockMode)}`
 }
 
-function SeparatingRestDetails({ rest }: { rest: SeparatingRestSummary }) {
+function SeparatingRestDetails({ rest, clockMode }: { rest: SeparatingRestSummary; clockMode: ClockMode }) {
   const split = rest.variant === 'split_regular' || rest.parts.length > 1
   return (
     <div>
@@ -61,12 +64,12 @@ function SeparatingRestDetails({ rest }: { rest: SeparatingRestSummary }) {
             {rest.parts.map((part, index) => (
               <span key={`${part.startUtc}-${part.endUtc}`}>
                 {index > 0 ? '; ' : ''}
-                {restPartLine(part, index, true)}
+                {restPartLine(part, index, true, clockMode)}
               </span>
             ))}
           </>
         ) : (
-          restPartLine(rest.parts[0] ?? { startUtc: rest.startUtc, endUtc: rest.endUtc, durationMs: rest.durationMs }, 0, false)
+          restPartLine(rest.parts[0] ?? { startUtc: rest.startUtc, endUtc: rest.endUtc, durationMs: rest.durationMs }, 0, false, clockMode)
         )}{' '}
         ({rest.durationCategoryText}
         ){rest.slot != null ? `, slot ${rest.slot}` : ''}.{' '}
@@ -84,7 +87,7 @@ function SeparatingRestDetails({ rest }: { rest: SeparatingRestSummary }) {
                 {alternative.parts.map((part, partIndex) => (
                   <span key={`${part.startUtc}-${part.endUtc}`}>
                     {partIndex > 0 ? '; ' : ''}
-                    {restPartLine(part, partIndex, alternative.parts.length > 1)}
+                    {restPartLine(part, partIndex, alternative.parts.length > 1, clockMode)}
                   </span>
                 ))}
                 {')'}
@@ -112,7 +115,7 @@ function periodEvidenceLabel(period: WorkPeriodPresentationItem): string {
   return 'Otevřené hranice obálky práce'
 }
 
-function PeriodCard({ period }: { period: WorkPeriodPresentationItem }) {
+function PeriodCard({ period, clockMode }: { period: WorkPeriodPresentationItem; clockMode: ClockMode }) {
   const [open, setOpen] = useState(false)
   const s = period.summary
 
@@ -127,7 +130,7 @@ function PeriodCard({ period }: { period: WorkPeriodPresentationItem }) {
           )}
         </h3>
         <p className="work-period-card__range">
-          {formatClockDateTime(period.startUtc, 'local')} – {formatClockDateTime(period.endUtc, 'local')}
+          {formatClockDateTime(period.startUtc, clockMode)} – {formatClockDateTime(period.endUtc, clockMode)}
         </p>
         <p className="work-period-card__duration">
           Délka: {formatActivityDuration(Math.round(period.durationMs / 60_000))}
@@ -163,7 +166,7 @@ function PeriodCard({ period }: { period: WorkPeriodPresentationItem }) {
               {period.overlappingCoverageGaps.map((gap) => (
                 <span key={gap.id} className="work-period-gap-chip">
                   {gap.id}: {gap.calendarDaysBetween} dní (
-                  {formatClockDateTime(gap.startUtc, 'local')} – {formatClockDateTime(gap.endUtc, 'local')})
+                  {formatClockDateTime(gap.startUtc, clockMode)} – {formatClockDateTime(gap.endUtc, clockMode)})
                 </span>
               ))}
             </dd>
@@ -175,7 +178,7 @@ function PeriodCard({ period }: { period: WorkPeriodPresentationItem }) {
             <dd>{period.preliminaryBoundaryNotes.join(' · ')}</dd>
           </div>
         )}
-        {period.separatingRest && <SeparatingRestDetails rest={period.separatingRest} />}
+        {period.separatingRest && <SeparatingRestDetails rest={period.separatingRest} clockMode={clockMode} />}
       </dl>
 
       <button type="button" className="btn-accent work-period-toggle" onClick={() => setOpen((value) => !value)}>
@@ -196,8 +199,8 @@ function PeriodCard({ period }: { period: WorkPeriodPresentationItem }) {
           <tbody>
             {period.activities.map((activity) => (
               <tr key={activity.id}>
-                <td>{formatClockDateTime(activity.startUtc, 'local')}</td>
-                <td>{formatClockDateTime(activity.endUtc, 'local')}</td>
+                <td>{formatClockDateTime(activity.startUtc, clockMode)}</td>
+                <td>{formatClockDateTime(activity.endUtc, clockMode)}</td>
                 <td>{KIND_LABEL[activity.kind] ?? activity.kind}</td>
                 <td>{activity.slot ?? '—'}</td>
                 <td>{formatActivityDuration(activity.durationMinutes)}</td>
@@ -254,9 +257,8 @@ function buildWorkPeriodCalendarDays(
   })
 }
 
-export function WorkPeriodsPage({ card }: WorkPeriodsPageProps) {
+export function WorkPeriodsPage({ card, clockMode, onClockModeChange }: WorkPeriodsPageProps) {
   const { getAnalytics, session } = useCardSession()
-  const [clockMode] = useState<ClockMode>('local')
   const [selectedDay, setSelectedDay] = useState<number | null>(null)
   const [openBucket, setOpenBucket] = useState<string | null>(null)
   const overview = useMemo(() => {
@@ -293,6 +295,7 @@ export function WorkPeriodsPage({ card }: WorkPeriodsPageProps) {
         Texty nejsou uživatelsky srozumitelné a neslouží jako právní hodnocení tachografu.
       </p>
       <header className="dashboard-header">
+        <TimeScaleSelect value={clockMode} onChange={onClockModeChange} />
         <h1>Přehled pracovních období</h1>
         <p>
           Období vycházejí z obálky práce a kvalifikovaných odpočinků (≥9 h ze záznamu REST). Nejisté hranice
@@ -343,7 +346,7 @@ export function WorkPeriodsPage({ card }: WorkPeriodsPageProps) {
           <ol className="work-period-list">
             {visiblePeriods.map((period) => (
               <li key={period.id}>
-                <PeriodCard period={period} />
+                <PeriodCard period={period} clockMode={clockMode} />
               </li>
             ))}
           </ol>

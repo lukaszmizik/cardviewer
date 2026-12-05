@@ -24,3 +24,5 @@ server/ddd-http/ddd-http
 *.njsproj
 *.sln
 *.sw?
+
+.vercel

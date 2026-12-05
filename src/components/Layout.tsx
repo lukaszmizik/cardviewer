@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { AppTab } from '../types/navigation'
 import type { DriverCardData } from '../types/tacho'
+import type { ClockMode } from '../lib/clock'
 import { driverDisplayName } from '../lib/placeholderCard'
 import { useLanguage, type ViewerLanguage } from '../translations'
 
@@ -15,11 +16,13 @@ type LayoutProps = {
   currentTab: AppTab
   onTabChange: (tab: AppTab) => void
   card: DriverCardData | null
+  clockMode: ClockMode
+  onClockModeChange: (mode: ClockMode) => void
   children: ReactNode
 }
 
-export function Layout({ currentTab, onTabChange, card, children }: LayoutProps) {
-  const { language, setLanguage } = useLanguage()
+export function Layout({ currentTab, onTabChange, card, clockMode, onClockModeChange, children }: LayoutProps) {
+  const { language, setLanguage, t } = useLanguage()
   const statusText = card
     ? `Karta načtena · ${driverDisplayName(card)}`
     : 'Žádná karta načtena'
@@ -38,6 +41,19 @@ export function Layout({ currentTab, onTabChange, card, children }: LayoutProps)
           <h1 className="app-title">Čtečka karet verze 1.0</h1>
         </div>
         <div className="app-tools">
+          <label className="app-clock">
+            <span className="app-clock-label">{t.workWeek.timeScale}</span>
+            <select
+              className="app-language-select"
+              value={clockMode}
+              aria-label={t.workWeek.timeScaleAria}
+              data-clock-mode={clockMode}
+              onChange={(event) => onClockModeChange(event.target.value as ClockMode)}
+            >
+              <option value="local">{t.workWeek.localTime}</option>
+              <option value="utc">UTC</option>
+            </select>
+          </label>
           <label className="app-language">
             <span className="visually-hidden">{language === 'ru' ? 'Язык' : 'Jazyk'}</span>
             <select

@@ -1,5 +1,5 @@
 import type { DailyDrivingPeriod } from './dailyDrivingTime.ts'
-import type { Activity, ActivityKind, Location, LocationRecordType } from '../types/tacho.ts'
+import type { Activity, ActivityKind, Location, LocationRecordType, VehicleUse } from '../types/tacho.ts'
 
 /**
  * Kontrola značek země na už určených směnách.
@@ -17,6 +17,7 @@ export type WorkPeriodMarkerIssue =
   | 'uncertain_end_country'
   | 'start_country_timing_uncertain'
   | 'end_country_timing_uncertain'
+  | 'end_country_assignment_uncertain'
 
 export type CardInsertion = {
   fromUtc: number
@@ -47,6 +48,7 @@ const ISSUE_ORDER: Record<WorkPeriodMarkerIssue, number> = {
   uncertain_end_country: 3,
   start_country_timing_uncertain: 4,
   end_country_timing_uncertain: 5,
+  end_country_assignment_uncertain: 6,
 }
 
 /**
@@ -60,12 +62,18 @@ export function assessDailyWorkPeriodMarkers(input: {
   activities: readonly Activity[]
   cardInsertions?: readonly CardInsertion[]
   recordEndUtc?: number | null
+  /** Použití vozidla. Samo o sobě značku nepřenáší, jen dokládá totožnost jízdy. */
+  vehicleUses?: readonly VehicleUse[]
 }): WorkPeriodMarkerFinding[] {
   const insertions = input.cardInsertions ?? []
+  const vehicleUses = input.vehicleUses ?? []
   const findings: WorkPeriodMarkerFinding[] = []
   const seen = new Set<string>()
+  const claimedStartIds = new Set<string>()
+  const claimedEndIds = new Set<string>()
+  const periods = [...input.periods].sort((left, right) => left.startUtc - right.startUtc)
 
-  for (const period of input.periods) {
+  for (const period of periods) {
     const limit = period.endUtc ?? Number.POSITIVE_INFINITY
     const insertionUtc = unique(
       insertions
@@ -82,6 +90,21 @@ export function assessDailyWorkPeriodMarkers(input: {
 
     const startMarkers = placedMarkers(input.locations, 'start_country', shiftStartUtc, shiftEndUtc, 'start')
     const endMarkers = placedMarkers(input.locations, 'end_country', shiftStartUtc, shiftEndUtc, 'end')
+    const unassignedEnd = shiftEndUtc == null ? [] : unassignedEndMarkers(input.locations, shiftEndUtc)
+    const linkedStart =
+      startKnown && startMarkers.onBoundary.length === 0
+        ? linkedStartCountries(input.locations, vehicleUses, input.activities, shiftStartUtc, claimedStartIds)
+        : []
+    const linkedEnd =
+      endKnown && shiftEndUtc != null && endMarkers.onBoundary.length === 0
+        ? linkedEndCountries(input.locations, vehicleUses, input.activities, shiftEndUtc, claimedEndIds)
+        : []
+    for (const marker of startMarkers.onBoundary) claimedStartIds.add(marker.id)
+    for (const marker of startMarkers.inside) claimedStartIds.add(marker.id)
+    for (const marker of linkedStart) claimedStartIds.add(marker.id)
+    for (const marker of endMarkers.onBoundary) claimedEndIds.add(marker.id)
+    for (const marker of endMarkers.inside) claimedEndIds.add(marker.id)
+    for (const marker of linkedEnd) claimedEndIds.add(marker.id)
 
     if (!startKnown) {
       pushOnce(findings, seen, {
@@ -92,7 +115,7 @@ export function assessDailyWorkPeriodMarkers(input: {
         reason: 'Začátek směny není spolehlivě určen nebo záznam začátek nepokrývá.',
         evidence,
       })
-    } else if (startMarkers.onBoundary.length === 0 && startMarkers.inside.length > 0) {
+    } else if (startMarkers.onBoundary.length === 0 && linkedStart.length === 0 && startMarkers.inside.length > 0) {
       pushOnce(findings, seen, {
         issue: 'start_country_timing_uncertain',
         atUtc: startMarkers.inside[0]!.recordedAtUtc,
@@ -101,7 +124,7 @@ export function assessDailyWorkPeriodMarkers(input: {
         reason: 'Značka výchozí země ve směně je, ale není na začátku pracovní doby. Není to prokázané porušení.',
         evidence,
       })
-    } else if (startMarkers.onBoundary.length === 0) {
+    } else if (startMarkers.onBoundary.length === 0 && linkedStart.length === 0) {
       pushOnce(findings, seen, {
         issue: 'missing_start_country',
         atUtc: shiftStartUtc,
@@ -121,7 +144,7 @@ export function assessDailyWorkPeriodMarkers(input: {
         reason: 'Konec směny není spolehlivě určen, směna je otevřená, nebo záznam konec nepokrývá.',
         evidence,
       })
-    } else if (endMarkers.onBoundary.length === 0 && endMarkers.inside.length > 0) {
+    } else if (endMarkers.onBoundary.length === 0 && linkedEnd.length === 0 && endMarkers.inside.length > 0) {
       pushOnce(findings, seen, {
         issue: 'end_country_timing_uncertain',
         atUtc: endMarkers.inside[0]!.recordedAtUtc,
@@ -130,7 +153,19 @@ export function assessDailyWorkPeriodMarkers(input: {
         reason: 'Značka cílové země ve směně je, ale není na konci pracovní doby. Není to prokázané porušení.',
         evidence,
       })
-    } else if (endMarkers.onBoundary.length === 0) {
+    } else if (endMarkers.onBoundary.length === 0 && linkedEnd.length === 0 && unassignedEnd.length > 0) {
+      pushOnce(findings, seen, {
+        issue: 'end_country_assignment_uncertain',
+        atUtc: unassignedEnd[0]!.recordedAtUtc,
+        shiftStartUtc,
+        shiftEndUtc,
+        reason: 'Značka cílové země a konec použitý kontrolou nemají stejný čas v UTC včetně sekund. Přiřazení není spolehlivě doložené a není to prokázané porušení.',
+        evidence: {
+          ...evidence,
+          locationIds: unique([...evidence.locationIds, ...unassignedEnd.map((location) => location.id)]),
+        },
+      })
+    } else if (endMarkers.onBoundary.length === 0 && linkedEnd.length === 0) {
       pushOnce(findings, seen, {
         issue: 'missing_end_country',
         atUtc: shiftEndUtc!,
@@ -190,6 +225,87 @@ function endBoundaryKnown(period: DailyDrivingPeriod, recordEndUtc: number | nul
     !period.uncertainties.includes('unestablished_rest') &&
     !period.uncertainties.includes('unknown_interval')
   )
+}
+
+/**
+ * Činnosti končí na celé minutě. Značka později v téže minutě UTC není stejný okamžik
+ * a není důkaz, že cílová země chybí. Jiná minuta ani jiný den se k hranici nepárují.
+ */
+/**
+ * Výchozí země před začátkem směny patří k následující směně jen tehdy,
+ * když stejné použití vozidla začíná přesně v čase značky, v začátku směny ještě trvá
+ * a činnosti od značky k začátku směny na sebe navazují. Časy činností se nemění.
+ * Značka už použitá u dřívější směny se znovu nepřiřadí.
+ */
+/**
+ * Cílová země po konci směny patří ke končící směně jen tehdy,
+ * když stejné použití vozidla končí přesně v čase značky, v konci směny ještě trvá
+ * a od konce směny ke značce pokračuje souvislý odpočinek.
+ * Začátek odpočinku ani čas značky se nemění. Značka už použitá u dřívější směny se znovu nepřiřadí.
+ */
+function linkedEndCountries(
+  locations: readonly Location[],
+  vehicleUses: readonly VehicleUse[],
+  activities: readonly Activity[],
+  shiftEndUtc: number,
+  claimed: ReadonlySet<string>,
+): Location[] {
+  return locations
+    .filter((location) => location.recordType === 'end_country')
+    .filter((location) => !claimed.has(location.id))
+    .filter((location) => location.recordedAtUtc > shiftEndUtc)
+    .filter((location) =>
+      vehicleUses.some(
+        (use) => use.toUtc === location.recordedAtUtc && use.fromUtc < shiftEndUtc && use.toUtc > shiftEndUtc,
+      ),
+    )
+    .filter((location) => restContinues(activities, shiftEndUtc, location.recordedAtUtc))
+}
+
+function linkedStartCountries(
+  locations: readonly Location[],
+  vehicleUses: readonly VehicleUse[],
+  activities: readonly Activity[],
+  shiftStartUtc: number,
+  claimed: ReadonlySet<string>,
+): Location[] {
+  return locations
+    .filter((location) => location.recordType === 'start_country')
+    .filter((location) => !claimed.has(location.id))
+    .filter((location) => location.recordedAtUtc < shiftStartUtc)
+    .filter((location) =>
+      vehicleUses.some((use) => use.fromUtc === location.recordedAtUtc && use.toUtc > shiftStartUtc),
+    )
+    .filter((location) => activitiesContinue(activities, location.recordedAtUtc, shiftStartUtc))
+}
+
+function restContinues(activities: readonly Activity[], fromUtc: number, toUtc: number): boolean {
+  if (!activitiesContinue(activities, fromUtc, toUtc)) return false
+  const covering = activities.filter((activity) => activity.endUtc > fromUtc && activity.startUtc < toUtc)
+  return covering.length > 0 && covering.every((activity) => activity.kind === 'rest')
+}
+
+function activitiesContinue(activities: readonly Activity[], fromUtc: number, toUtc: number): boolean {
+  if (toUtc < fromUtc) return false
+  if (toUtc === fromUtc) return true
+  const covering = activities
+    .filter((activity) => activity.endUtc > fromUtc && activity.startUtc < toUtc)
+    .sort((left, right) => left.startUtc - right.startUtc || left.endUtc - right.endUtc)
+  let cursor = fromUtc
+  for (const activity of covering) {
+    if (activity.startUtc > cursor) return false
+    if (activity.endUtc > cursor) cursor = activity.endUtc
+    if (cursor >= toUtc) return true
+  }
+  return cursor >= toUtc
+}
+
+function unassignedEndMarkers(locations: readonly Location[], shiftEndUtc: number): Location[] {
+  if (shiftEndUtc % 60_000 !== 0) return []
+  return locations
+    .filter((location) => location.recordType === 'end_country')
+    .filter((location) => location.recordedAtUtc > shiftEndUtc && location.recordedAtUtc < shiftEndUtc + 60_000)
+    .sort((left, right) => left.recordedAtUtc - right.recordedAtUtc)
 }
 
 function placedMarkers(

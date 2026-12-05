@@ -412,13 +412,19 @@ async function downloadViaWindowsDriver(onProgress?: DownloadProgress, missingFi
 }
 
 /** Složí výpis karty řidiče (TLV .DDD) včetně podpisů datových souborů. */
-export async function downloadDriverCard(onProgress?: DownloadProgress, missingFiles?: string[]): Promise<Uint8Array> {
+export async function downloadDriverCard(
+  onProgress?: DownloadProgress,
+  missingFiles?: string[],
+  transport: 'auto' | 'webusb' = 'auto',
+): Promise<Uint8Array> {
+  if (transport === 'webusb') {
+    logPath('WebUSB', 'uživatel zvolil přímé USB')
+    return downloadViaWebUsb(false, onProgress, missingFiles)
+  }
+
   if (hostIsWindows()) {
-    logPath('PC/SC', 'Windows, WebUSB se nepoužije')
-    const ready = (await pcscBridgeReady()) || (await ensurePcscBridge())
-    if (!ready) {
-      console.error('[card-reader] cesta=PC/SC nedostupná, přechod na WebUSB je na Windows vypnutý')
-      throw new CardReaderError('unsupported', PCSC_UNAVAILABLE_MESSAGE)
+    if (!(await ensurePcscBridge())) {
+      throw new CardReaderError('pcsc_unavailable', PCSC_UNAVAILABLE_MESSAGE)
     }
     return downloadViaWindowsDriver(onProgress, missingFiles)
   }
@@ -429,10 +435,20 @@ export async function downloadDriverCard(onProgress?: DownloadProgress, missingF
   }
 
   logPath('WebUSB', 'mimo Windows a PC/SC služba neběží')
+  return downloadViaWebUsb(true, onProgress, missingFiles)
+}
+
+async function downloadViaWebUsb(
+  retryPcsc: boolean,
+  onProgress?: DownloadProgress,
+  missingFiles?: string[],
+): Promise<Uint8Array> {
   const trace = new UsbTrace()
   trace.ok(
     'platform',
-    `ua=${navigator.userAgent} platform=${navigator.platform} usb=${typeof navigator.usb === 'object'}`,
+    typeof navigator === 'undefined'
+      ? 'Navigator není dostupný'
+      : `ua=${navigator.userAgent} platform=${navigator.platform} usb=${Boolean('usb' in navigator && navigator.usb)}`,
   )
 
   if (typeof navigator === 'undefined' || !navigator.usb) {
@@ -445,12 +461,16 @@ export async function downloadDriverCard(onProgress?: DownloadProgress, missingF
 
   let device: USBDevice
   try {
+    // Při přímém čtení musí toto volání proběhnout ještě v obsluze kliknutí.
     device = await navigator.usb.requestDevice({ filters: [{ classCode: 0x0b }] })
     trace.ok('requestDevice', describeUsbDevice(device))
   } catch (cause) {
     const name = cause instanceof DOMException ? cause.name : ''
     trace.fail('requestDevice', cause)
-    if (name === 'NotFoundError' || name === 'SecurityError' || name === 'AbortError') {
+    if (name === 'SecurityError') {
+      throw new CardReaderError('blocked', 'Prohlížeč nepovolil výběr USB zařízení.', trace.toText())
+    }
+    if (name === 'NotFoundError' || name === 'AbortError') {
       throw new CardReaderError(
         'denied',
         'Přístup ke čtečce byl zrušen. Výběr zařízení potvrďte v okně prohlížeče.',
@@ -474,11 +494,14 @@ export async function downloadDriverCard(onProgress?: DownloadProgress, missingF
     return bytes
   } catch (cause) {
     if (session && !readStarted) releaseSession(session)
+    const message = cause instanceof CardReaderError && cause.code === 'blocked' && hostIsWindows()
+      ? 'Prohlížeč nemá přímý přístup ke čtečce. Spusťte místní službu PC/SC a zvolte Stažení dat.'
+      : cause instanceof CardReaderError ? cause.message : 'Kartu se nepodařilo načíst.'
     const withTrace =
       cause instanceof CardReaderError
-        ? new CardReaderError(cause.code, cause.message, [trace.toText(), cause.diagnostic].filter(Boolean).join('\n\n'))
-        : new CardReaderError('open', 'Kartu se nepodařilo načíst.', `${trace.toText()}\n\n${formatCause(cause)}`)
-    if (withTrace.code === 'blocked' || withTrace.code === 'open') {
+        ? new CardReaderError(cause.code, message, [trace.toText(), cause.diagnostic].filter(Boolean).join('\n\n'))
+        : new CardReaderError('open', message, `${trace.toText()}\n\n${formatCause(cause)}`)
+    if (retryPcsc && (withTrace.code === 'blocked' || withTrace.code === 'open')) {
       await report(onProgress, 0, SETUP_STEPS + MF_FILES.length + GEN1_FILES.length + DECODE_STEPS, 'Prohlížeč k čtečce nepustil, zkouším systémovou službu…')
       if (await ensurePcscBridge()) {
         logPath('PC/SC', 'WebUSB selhalo, místní služba naběhla')

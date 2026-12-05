@@ -45,7 +45,7 @@ export function Dashboard({
   const [usbReading, setUsbReading] = useState(false)
   const [usbStatus, setUsbStatus] = useState<string | null>(null)
   const [usbProgress, setUsbProgress] = useState<{ current: number; total: number } | null>(null)
-  const [usbError, setUsbError] = useState<{ title: string; message: string } | null>(null)
+  const [usbError, setUsbError] = useState<{ title: string; message: string; canTryDirectUsb?: boolean } | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
@@ -106,7 +106,7 @@ export function Dashboard({
     })
   }
 
-  async function readFromReader() {
+  async function readFromReader(transport: 'auto' | 'webusb' = 'auto') {
     if (usbReading || usbBusy || rawCapture) return
     onDropLoadedCard()
     setRawCapture(null)
@@ -122,7 +122,7 @@ export function Dashboard({
       const bytes = await downloadDriverCard((info) => {
         setUsbStatus(info.message)
         setUsbProgress({ current: info.current, total: Math.max(info.total, 1) })
-      }, missingFiles)
+      }, missingFiles, transport)
       setRawCapture({ bytes, missingFiles: missingFiles.slice(), epoch })
       setUsbStatus(null)
       setUsbProgress(null)
@@ -150,7 +150,12 @@ export function Dashboard({
       if (cause instanceof CardReaderError && cause.diagnostic) {
         console.info(`[card-reader] Diagnostika WebUSB\n${cause.diagnostic}`)
       }
-      setUsbError({ title, message })
+      const bridgeUnavailable = cause instanceof CardReaderError && cause.code === 'pcsc_unavailable'
+      setUsbError({
+        title: bridgeUnavailable ? 'Místní služba čtečky je nedostupná' : title,
+        message,
+        canTryDirectUsb: (bridgeUnavailable || transport === 'webusb') && 'usb' in navigator && Boolean(navigator.usb),
+      })
       setUsbStatus(null)
       setUsbProgress(null)
     } finally {
@@ -347,9 +352,16 @@ export function Dashboard({
                   </button>
                 </div>
               ) : (
-                <button type="button" className="btn-accent" disabled={usbReading} onClick={() => void readFromReader()}>
-                  {usbReading ? 'Načítám…' : 'Stažení dat'}
-                </button>
+                <div className="usb-dialog-actions">
+                  <button type="button" className="btn-accent" disabled={usbReading || usbBusy} onClick={() => void readFromReader()}>
+                    {usbReading ? 'Načítám…' : 'Stažení dat'}
+                  </button>
+                  {usbError?.canTryDirectUsb && (
+                    <button type="button" className="work-week-graph-nav-btn" disabled={usbReading || usbBusy} onClick={() => void readFromReader('webusb')}>
+                      Zkusit přímé USB
+                    </button>
+                  )}
+                </div>
               )}
               <button type="button" className="work-week-graph-nav-btn" disabled={usbReading || usbBusy} onClick={() => setUsbDialogOpen(false)}>
                 Zavřít

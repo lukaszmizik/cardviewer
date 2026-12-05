@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CardReaderError, decodeFailureMessage } from '../src/lib/cardReader/errors.ts'
 import { ReaderConnection, type CardChannel } from '../src/lib/cardReader/pcscBridge.ts'
-import { decodeDownloadedCard, readDriverCard } from '../src/lib/cardReader/tachographDownload.ts'
+import { decodeDownloadedCard, downloadDriverCard, readDriverCard } from '../src/lib/cardReader/tachographDownload.ts'
 
 type Gen2Mode = 'present' | 'absent' | 'other' | 'timeout' | 'transport'
 type CloseMode = 'ok' | 'timeout' | 'busy' | 'hang'
@@ -91,6 +91,48 @@ function messagesOf(card: FakeCard): Promise<{ messages: string[]; bytes: Uint8A
     messages.push(info.message)
   }).then((bytes) => ({ messages, bytes }))
 }
+
+test('Windows s dostupnou službou otevře PC/SC a nevybírá USB', async (t) => {
+  const requestDevice = t.mock.fn()
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Win32', usb: { requestDevice } }))
+  const fetchBridge = t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/health')) return new Response()
+    assert.ok(url.endsWith('/pcsc/open'))
+    return Response.json({ error: 'no_card' }, { status: 404 })
+  })
+
+  await assert.rejects(downloadDriverCard(), { code: 'no_card' })
+  assert.equal(fetchBridge.mock.callCount(), 2)
+  assert.equal(requestDevice.mock.callCount(), 0)
+})
+
+test('Windows s nedostupnou službou ohlásí důvod bez otevření výběru USB', async (t) => {
+  const requestDevice = t.mock.fn()
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Win32', usb: { requestDevice } }))
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('místní služba je nedostupná')
+  })
+
+  const result = assert.rejects(downloadDriverCard(), { code: 'pcsc_unavailable' })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(12_000)
+  await result
+  assert.equal(requestDevice.mock.callCount(), 0)
+})
+
+test('přímé USB vyvolá výběr synchronně, bez dotazu na PC/SC', async (t) => {
+  const requestDevice = t.mock.fn(async () => {
+    throw new DOMException('výběr zrušen', 'NotFoundError')
+  })
+  t.mock.getter(globalThis, 'navigator', () => ({ platform: 'Win32', usb: { requestDevice } }))
+  const fetchBridge = t.mock.method(globalThis, 'fetch')
+
+  const pending = downloadDriverCard(undefined, undefined, 'webusb')
+  assert.deepEqual(requestDevice.mock.calls[0]?.arguments, [{ filters: [{ classCode: 0x0b }] }])
+  await assert.rejects(pending, { code: 'denied' })
+  assert.equal(fetchBridge.mock.callCount(), 0)
+})
 
 test('karta s aplikací 2. generace se dočte a kroky zůstanou oddělené', async () => {
   const card = new FakeCard('present')

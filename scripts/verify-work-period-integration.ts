@@ -44,7 +44,7 @@ test('DDD → karta: card_present na kraji odpočinku podpoří kandidátní př
       decoded_activity_daily_records: [
         day(DAY_0, [
           { driver: true, card_present: true, work_type: 3, minutes: 0 },
-          { driver: true, card_present: false, work_type: 0, minutes: 120 },
+          { driver: true, team: true, card_present: false, work_type: 0, minutes: 120 },
           { driver: true, card_present: true, work_type: 3, minutes: 240 },
         ]),
       ],

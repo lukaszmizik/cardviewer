@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { ComplianceReviewView } from '../components/ComplianceReviewView'
+import type { ClockMode } from '../lib/clock'
 import type { DriverCardData } from '../types/tacho'
 
 type CompliancePageProps = {
   card: DriverCardData | null
   onOpenDay?: (atUtc: number) => void
+  clockMode: ClockMode
+  onClockModeChange: (mode: ClockMode) => void
 }
 
-export function CompliancePage({ card, onOpenDay }: CompliancePageProps) {
+export function CompliancePage({ card, onOpenDay, clockMode, onClockModeChange }: CompliancePageProps) {
   const [nowUtc] = useState(() => Date.now())
   return (
     <section className="app-content-card page-placeholder">
@@ -16,7 +19,13 @@ export function CompliancePage({ card, onOpenDay }: CompliancePageProps) {
       {card == null ? (
         <p>Nejdřív nahrajte kartu řidiče.</p>
       ) : (
-        <ComplianceReviewView activities={card.activities} nowUtc={nowUtc} onOpenDay={onOpenDay} />
+        <ComplianceReviewView
+          activities={card.activities}
+          nowUtc={nowUtc}
+          onOpenDay={onOpenDay}
+          clockMode={clockMode}
+          onClockModeChange={onClockModeChange}
+        />
       )}
     </section>
   )

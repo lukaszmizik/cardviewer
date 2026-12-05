@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import type { ClockMode } from '../lib/clock'
 import { formatClockDateTime, formatClockTime, parseClockDateTime } from '../lib/clock'
+import { useDayPanMotion } from './DayGraphPan'
 import {
   CHART_WIDTH,
   DEFAULT_ZOOM,
   LABEL_WIDTH,
   MARGIN_TOP,
   clientToSvgPoint,
+  dayWindowZoom,
   isChartX,
   rowFromSvgY,
   svgXToMinute,
@@ -156,6 +158,8 @@ export function GraphStage({
   const rowHeightRef = useRef(rowHeight)
   const marginTopRef = useRef(marginTop)
   const zoomRef = useRef(zoomDomain)
+  const panMotion = useDayPanMotion()
+  const panMotionRef = useRef(panMotion)
   const outRangesRef = useRef(outModeRanges)
   const labelsRef = useRef<InspectLabels>({
     activityTypes: t.workWeek.activityTypes,
@@ -176,6 +180,7 @@ export function GraphStage({
   rowHeightRef.current = rowHeight
   marginTopRef.current = marginTop
   zoomRef.current = zoomDomain
+  panMotionRef.current = panMotion
   outRangesRef.current = outModeRanges
   labelsRef.current = {
     activityTypes: t.workWeek.activityTypes,
@@ -218,7 +223,9 @@ export function GraphStage({
       return
     }
 
-    const minute = svgXToMinute(svgPt!.x, zoomRef.current, chartW, labelW)
+    const liveMinute = panMotionRef.current?.current.minute
+    const zoom = liveMinute == null ? zoomRef.current : dayWindowZoom(liveMinute)
+    const minute = svgXToMinute(svgPt!.x, zoom, chartW, labelW)
     const row = rowFromSvgY(svgPt!.y, dayCount, rowH, marginT)!
     const day = daysRef.current[row]
     const ms = minuteToMs(day, minute, clockRef.current)

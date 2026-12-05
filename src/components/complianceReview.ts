@@ -17,8 +17,8 @@ import { classifyWeeklyRestCandidates } from '../analysis/weeklyRest.ts'
 import { assessWeeklyStartDeadlines, buildWeeklyRestAssignment, type WeeklyAutomaticAssignment } from '../analysis/weeklyRestAssignment.ts'
 import { assessWeeklyRestCompensationTaken } from '../analysis/weeklyRestCompensationTaken.ts'
 import { activitiesUnderOutHypothesis, outScopeAffectsDrivingLimits, resolveOutOfScope, type OutOfScopeResolution } from '../analysis/outOfScopeResolver.ts'
-import { addDays, dayStartMs, formatClockDate, formatClockDateTime, formatWeekRange, weekStartMs, type ClockMode } from '../lib/clock.ts'
-import type { Activity, CardPresentEdge, DriverCardData, Location, SpecificConditionEntry } from '../types/tacho.ts'
+import { addDays, dayStartMs, DEFAULT_CLOCK_MODE, formatClockDate, formatClockDateTime, formatWeekRange, weekStartMs, type ClockMode } from '../lib/clock.ts'
+import type { Activity, CardPresentEdge, DriverCardData, Location, SpecificConditionEntry, VehicleUse } from '../types/tacho.ts'
 
 const HOUR_MS = 60 * 60 * 1000
 const WEEK_MS = 7 * 24 * HOUR_MS
@@ -134,8 +134,9 @@ export function buildComplianceReview(input: {
   /** Záznamy míst. Bez pole se kontrola zemí nespouští a dosavadní nálezy zůstávají. */
   locations?: readonly Location[]
   cardPresentEdges?: readonly CardPresentEdge[]
+  vehicleUses?: readonly VehicleUse[]
 }): ComplianceReview {
-  const clockMode = input.clockMode ?? 'local'
+  const clockMode = input.clockMode ?? DEFAULT_CLOCK_MODE
   const todayStart = dayStartMs(input.nowUtc, clockMode)
   const activitiesForSpan = input.activities.filter((activity) => activity.endUtc > activity.startUtc)
   const requested = resolveDisplayPeriod(input.period ?? { mode: 'recent' }, clockMode, input.nowUtc, recordSpan(activitiesForSpan))
@@ -175,6 +176,7 @@ export function buildComplianceReview(input: {
       input.locations,
       activities,
       input.cardPresentEdges ?? [],
+      input.vehicleUses ?? [],
       prepared.recordEndUtc,
       days,
       periodStartUtc,
@@ -1406,6 +1408,7 @@ const COUNTRY_TITLE: Record<WorkPeriodMarkerIssue, string> = {
   uncertain_end_country: 'Cílová země vyžaduje ověření',
   start_country_timing_uncertain: 'Čas výchozí země není jednoznačný',
   end_country_timing_uncertain: 'Čas cílové země není jednoznačný',
+  end_country_assignment_uncertain: 'Cílová země vyžaduje ověření',
 }
 
 const START_MARKER_ISSUES: readonly WorkPeriodMarkerIssue[] = [
@@ -1417,6 +1420,7 @@ const END_MARKER_ISSUES: readonly WorkPeriodMarkerIssue[] = [
   'missing_end_country',
   'uncertain_end_country',
   'end_country_timing_uncertain',
+  'end_country_assignment_uncertain',
 ]
 
 /**
@@ -1430,6 +1434,7 @@ function collectCountryMarkers(
   locations: readonly Location[],
   activities: readonly Activity[],
   edges: readonly CardPresentEdge[],
+  vehicleUses: readonly VehicleUse[],
   recordEndUtc: number | null,
   days: readonly DaySlot[],
   periodStartUtc: number,
@@ -1438,7 +1443,7 @@ function collectCountryMarkers(
   findings: ComplianceFinding[],
 ) {
   const cardInsertions = cardInsertionsFromEdges(edges)
-  const input = { periods, activities, cardInsertions, recordEndUtc }
+  const input = { periods, activities, cardInsertions, recordEndUtc, vehicleUses }
   const assessed = assessDailyWorkPeriodMarkers({ ...input, locations })
   const typedOnly = assessDailyWorkPeriodMarkers({
     ...input,
@@ -1523,6 +1528,7 @@ function placeEvidenceCovers(locations: readonly Location[], atUtc: number): boo
 function countryActualText(issue: WorkPeriodMarkerIssue): string {
   if (issue === 'missing_start_country' || issue === 'missing_end_country') return 'Záznam na hranici denní pracovní doby chybí'
   if (issue === 'start_country_timing_uncertain' || issue === 'end_country_timing_uncertain') return 'Záznam je ve směně, ale ne v okamžiku hranice'
+  if (issue === 'end_country_assignment_uncertain') return 'Čas značky a konec použitý kontrolou se v UTC včetně sekund neshodují'
   return 'Hranice denní pracovní doby nebo úplnost záznamu není doložená'
 }
 
@@ -1679,7 +1685,7 @@ export function buildComplianceDiagnostic(input: {
       endUtc: review.periodEndUtc,
       mode: review.periodMode,
       text: review.periodText,
-      clockMode: input.clockMode ?? 'local',
+      clockMode: input.clockMode ?? DEFAULT_CLOCK_MODE,
       legalWeekClock: 'monday_00_00_utc' as const,
       rangeNote: review.rangeNote,
       mapMode: review.mapMode,
