@@ -48,6 +48,7 @@ export type WorkWeekTranslations = {
   recordedLocationTypes: Record<string, string>
   monthNames: [string, string, string, string, string, string, string, string, string, string, string, string]
   crewMode: string
+  crewBand: string
   mostKmPerDay: string
   km: string
   openDay: string
@@ -65,6 +66,10 @@ export type WorkWeekTranslations = {
   showDetail: string
   showDetailTitle: string
   showShifts: string
+  chartScale: string
+  shortActivities: string
+  activityDetail: string
+  shiftName: string
   slotMarker: string
   registrationMark: string
   openInMaps: string
@@ -284,6 +289,7 @@ export const cs: ViewerTranslations = {
     },
     monthNames: ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'],
     crewMode: 'režim osádky',
+    crewBand: 'Osádka',
     mostKmPerDay: 'Nejvíce km/den:',
     km: 'km',
     openDay: 'Otevřít den {date}',
@@ -301,6 +307,10 @@ export const cs: ViewerTranslations = {
     showDetail: 'Zobrazit detail',
     showDetailTitle: 'Zobrazit druh aktivity a trvání nad segmentem',
     showShifts: 'Zobrazit směny',
+    chartScale: 'Měřítko',
+    shortActivities: 'Krátké činnosti',
+    activityDetail: 'Detail činnosti',
+    shiftName: 'Směna {index}',
     slotMarker: ' | slot {slot}',
     registrationMark: ' | RZ {plate}',
     openInMaps: 'Otevřít v Google Maps',
@@ -511,6 +521,7 @@ export const ru: ViewerTranslations = {
     },
     monthNames: ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'],
     crewMode: 'режим экипажа',
+    crewBand: 'Экипаж',
     mostKmPerDay: 'Больше всего км/день:',
     km: 'км',
     openDay: 'Открыть день {date}',
@@ -528,6 +539,10 @@ export const ru: ViewerTranslations = {
     showDetail: 'Показать подробности',
     showDetailTitle: 'Показать вид активности и длительность над отрезком',
     showShifts: 'Показать смены',
+    chartScale: 'Масштаб',
+    shortActivities: 'Короткие отрезки',
+    activityDetail: 'Детали действия',
+    shiftName: 'Смена {index}',
     slotMarker: ' | слот {slot}',
     registrationMark: ' | номер {plate}',
     openInMaps: 'Открыть в Google Maps',

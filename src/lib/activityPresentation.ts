@@ -32,16 +32,17 @@ export function formatActivityDuration(minutes: number): string {
 }
 
 export function getActivityDisplayColor(act: ParsedActivity): string {
-  if (act.type === 'řízení') return '#c41e3a'
-  if (act.type === 'práce') return '#c9a227'
-  if (act.type === 'pohotovost') return '#d4738a'
+  if (act.type === 'řízení') return '#bc2041'
+  if (act.type === 'práce') return '#c6a12e'
+  if (act.type === 'pohotovost') return '#ce7796'
+  if (act.type === 'neznámá') return '#d5dee6'
   if (act.type === 'odpočinek' || act.type === 'odpočinek>24h' || act.type === 'odpočinek>45h') {
     const minutes = act.originalDurationMinutes ?? act.durationMinutes
-    if (minutes >= WEEKLY_REST_MIN) return '#2563eb'
-    if (minutes >= LONG_REST_MIN) return '#60a5fa'
-    return '#2d7d3e'
+    if (minutes >= WEEKLY_REST_MIN || act.type === 'odpočinek>45h') return '#4486df'
+    if (minutes >= LONG_REST_MIN || act.type === 'odpočinek>24h') return '#60a5fa'
+    return '#34804e'
   }
-  return '#888'
+  return '#d5dee6'
 }
 
 /** Jediná činnost v minutě; při zbytku překryvu vyhraje pozdější začátek. */

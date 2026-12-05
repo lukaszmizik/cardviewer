@@ -1,9 +1,9 @@
 /**
- * Graf pracovního týdne – SVG zobrazení načtených dat z TXT.
- * Každý den = řádek, hodiny 0–24, aktivity jako barevné segmenty.
+ * Graf pracovního týdne a denní detail.
+ * Činnosti, značky a režimy berou načtená data karty. Časy sledují UTC nebo místní čas.
  */
 
-import { useState, useEffect, useRef, useMemo, useLayoutEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { fill, useLanguage } from './translations'
 import type { DayData, ParsedActivity, ActivityType, CountryMarker } from './workWeekTxtParser'
 import {
@@ -29,36 +29,8 @@ import {
   weekStartMs,
   type ClockMode,
 } from './lib/clock'
-import {
-  CHART_WIDTH,
-  DAYS_PER_WEEK,
-  DAY_DETAIL_CHART_WIDTH,
-  DAY_DETAIL_LABEL_SCALE,
-  DAY_DETAIL_MARGIN_BOTTOM,
-  DAY_DETAIL_MARGIN_TOP,
-  DAY_DETAIL_ROW_HEIGHT,
-  DAY_DETAIL_STROKE_SCALE,
-  DEFAULT_ZOOM,
-  HOUR_TICK_LEN,
-  DAY_DETAIL_LABEL_WIDTH,
-  DAY_WINDOW_MINUTES,
-  FULL_DAY_MINUTES,
-  LABEL_WIDTH,
-  SVG_RIGHT_GUTTER,
-  MARGIN_BOTTOM,
-  MARGIN_TOP,
-  QUARTER_TICK_LEN,
-  ROW_HEIGHT,
-  MANUAL_ENTRY_UNDERLINE_WIDTH,
-  TICK_LEN,
-  chartX,
-  clipChartX,
-  majorTicks,
-  minuteToSvgX,
-  minorTicks,
-  formatMinuteTick,
-  type ZoomDomain,
-} from './lib/graphGeometry'
+import { DAYS_PER_WEEK, DEFAULT_ZOOM, type ZoomDomain } from './lib/graphGeometry'
+import { seedDayPan } from './lib/activityChartLayout'
 import { TimeScaleSelect } from './components/TimeScaleSelect'
 import { CardInfoTable } from './components/CardInfoTable'
 import { buildDayDrivingRows, type DayDrivingActivity, type DayDrivingMark, type DayDrivingTone } from './components/dayDrivingTable'
@@ -67,23 +39,13 @@ import { buildWeeklyDrivingPanel } from './components/weeklyDrivingPanel'
 import { buildWeeklyRestPanel } from './components/weeklyRestPanel'
 import { CardHistoryTables } from './components/CardHistoryTables'
 import { bestDailyDistance, type DailyDistanceRecord } from './utils/weekDistance'
-import { GraphStage } from './components/GraphStage'
+import { ActivityTimeline } from './components/ActivityTimeline'
 import { buildWorkPeriodOverview } from './presentation/workPeriodOverview'
-import { DayGraphPan, useDayPanMotion } from './components/DayGraphPan'
 import { GraphSwipeNav } from './components/GraphSwipeNav'
 import { CardCalendar } from './components/CardCalendar'
 import { googleMapsUrl } from './lib/mapsLink'
-import { OUT_MODE_BAR_HEIGHT, OUT_MODE_GRAPH_COLOR, buildOutModeGraphModel, dayNeedsDualOutTrack, latestActivityEndMs } from './lib/outModeGraph'
-import { renderOutModeGraphLayer } from './components/outModeGraphLayer'
+import { buildOutModeGraphModel, latestActivityEndMs } from './lib/outModeGraph'
 import type { DriverCardData } from './types/tacho'
-
-function markerTimeMs(
-  marker: { timeStr: string; dateStr: string; recordedAtUtc?: number },
-  mode: ClockMode,
-): number {
-  if (marker.recordedAtUtc != null) return marker.recordedAtUtc
-  return parseClockDateTime(marker.timeStr, marker.dateStr, mode)
-}
 
 function manualSegmentMs(
   segment: { day: number; month: number; year: number; hour: number; minute: number; recordedAtUtc?: number },
@@ -93,10 +55,6 @@ function manualSegmentMs(
   const pad = (n: number) => String(n).padStart(2, '0')
   return parseClockDateTime(`${pad(segment.hour)}:${pad(segment.minute)}`, `${pad(segment.day)}.${pad(segment.month)}.${segment.year}`, mode)
 }
-
-const LONG_REST_MIN = 24 * 60
-const WEEKLY_REST_MIN = 45 * 60
-const REGULAR_TDO_MIN = 45 * 60
 
 const ACTIVITY_SYMBOL: Record<ActivityType, string> = {
   řízení: DRIVING_SYMBOL,
@@ -108,36 +66,14 @@ const ACTIVITY_SYMBOL: Record<ActivityType, string> = {
   neznámá: '?',
 }
 
-const ACTIVITY_STYLE: Record<ActivityType, { color: string; strokeWidth: number }> = {
-  řízení: { color: '#c41e3a', strokeWidth: 13 },
-  práce: { color: '#c9a227', strokeWidth: 9 },
-  pohotovost: { color: '#d4738a', strokeWidth: 5 },
-  odpočinek: { color: '#2d7d3e', strokeWidth: 16 },
-  'odpočinek>24h': { color: '#60a5fa', strokeWidth: 16 },
-  'odpočinek>45h': { color: '#2563eb', strokeWidth: 16 },
-  neznámá: { color: '#888', strokeWidth: 5 },
-}
-
-const TICK_COLOR = '#999'
-const LABEL_COLOR = '#334155'
-const GRAPH_AXIS_COLOR = '#334155'
-/** Popisky kalendářního dne v levém sloupci grafu (SVG user units, nemění se s výškou řádku). */
-const GRAPH_DAY_NAME_FONT_SIZE = 10
-const GRAPH_DAY_DATE_FONT_SIZE = 9
-const GRAPH_DAY_LABEL_FONT_WEIGHT = 500
-const ANCHOR_COLOR = '#000'
-const ANCHOR_STROKE = '#000'
-function getActivityColor(act: ParsedActivity): string {
-  if (act.type === 'řízení') return '#c41e3a'
-  if (act.type === 'práce') return '#c9a227'
-  if (act.type === 'pohotovost') return '#d4738a'
-  if (act.type === 'odpočinek' || act.type === 'odpočinek>24h' || act.type === 'odpočinek>45h') {
-    const minutes = act.originalDurationMinutes ?? act.durationMinutes
-    if (minutes >= WEEKLY_REST_MIN) return '#2563eb'
-    if (minutes >= LONG_REST_MIN) return '#60a5fa'
-    return '#2d7d3e'
-  }
-  return ACTIVITY_STYLE[act.type]?.color ?? '#888'
+const ACTIVITY_STYLE: Record<ActivityType, { color: string; ink: string }> = {
+  řízení: { color: '#bc2041', ink: '#ffffff' },
+  práce: { color: '#c6a12e', ink: '#192833' },
+  pohotovost: { color: '#ce7796', ink: '#ffffff' },
+  odpočinek: { color: '#34804e', ink: '#ffffff' },
+  'odpočinek>24h': { color: '#60a5fa', ink: '#ffffff' },
+  'odpočinek>45h': { color: '#4486df', ink: '#ffffff' },
+  neznámá: { color: '#d5dee6', ink: '#3d5160' },
 }
 
 function createEmptyDay(dayStartMs: number, dayNames: string[], mode: ClockMode): DayData {
@@ -476,25 +412,7 @@ export type WorkWeekGraphViewProps = {
   headingNote?: string
 }
 
-function getMarkersOnDay(markers: CountryMarker[], dayUtcMs: number, clockMode: ClockMode): CountryMarker[] {
-  const dayEndMs = addDays(dayUtcMs, 1, clockMode)
-  return markers.filter((m) => {
-    const ms = markerTimeMs(m, clockMode)
-    return ms >= dayUtcMs && ms < dayEndMs
-  })
-}
-
-function getLoadUnloadOnDay(events: VehicleLoadUnloadEvent[], dayUtcMs: number, clockMode: ClockMode): VehicleLoadUnloadEvent[] {
-  const dayEndMs = addDays(dayUtcMs, 1, clockMode)
-  return events.filter((e) => e.minuteStartUtc >= dayUtcMs && e.minuteStartUtc < dayEndMs)
-}
-
 const FERRY_TRAIN_SYMBOL_ID = 49
-
-function getFerryTrainOnDay(events: FerryTrainEvent[], dayUtcMs: number, clockMode: ClockMode): FerryTrainEvent[] {
-  const dayEndMs = addDays(dayUtcMs, 1, clockMode)
-  return events.filter((e) => e.minuteStartUtc >= dayUtcMs && e.minuteStartUtc < dayEndMs)
-}
 
 const LOAD_UNLOAD_SYMBOL_ID: Record<VehicleLoadUnloadEvent['type'], number> = {
   load: 52,
@@ -534,7 +452,7 @@ function WorkWeekGraphLegend({
   clockMode,
   showDailyDistance = true,
 }: {
-  t: { workWeek: { legendRest45h: string; legendRest24h: string; manualEntryLabel: string; outModeLegendLine: string } }
+  t: { workWeek: { legendRest45h: string; legendRest24h: string; manualEntryLabel: string; outModeLegendLine: string; crewMode: string; mostKmPerDay: string; km: string } }
   distanceRecord: DailyDistanceRecord | null
   clockMode: ClockMode
   showDailyDistance?: boolean
@@ -542,10 +460,8 @@ function WorkWeekGraphLegend({
   const { locale } = useLanguage()
   return (
     <div className="work-week-graph-legend">
-      {(Object.entries(ACTIVITY_STYLE) as [ActivityType, { color: string; strokeWidth: number }][]).map(
-        ([type, { color, strokeWidth }]) => {
-          const legendStroke =
-            type === 'odpočinek>45h' ? '#2563eb' : type === 'odpočinek>24h' ? '#60a5fa' : color
+      {(Object.entries(ACTIVITY_STYLE) as [ActivityType, { color: string; ink: string }][]).map(
+        ([type, { color, ink }]) => {
           const legendLabel =
             type === 'odpočinek>45h'
               ? t.workWeek.legendRest45h
@@ -554,43 +470,31 @@ function WorkWeekGraphLegend({
                 : null
           return (
             <span key={type} className="work-week-graph-legend-item">
-              <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
-                <line
-                  x1={0}
-                  y1={5.5}
-                  x2={22}
-                  y2={5.5}
-                  stroke={legendStroke}
-                  strokeWidth={Math.min(strokeWidth, 11)}
-                  strokeLinecap="butt"
-                />
-              </svg>
+              <span className="act-legend-swatch" style={{ background: color, color: ink }}>
+                {type !== 'neznámá' && <span className="tacho-icon">{ACTIVITY_SYMBOL[type]}</span>}
+              </span>
               <span className="work-week-graph-legend-label">
-                <span className={`tacho-icon${type === 'neznámá' ? ' tacho-icon-smaller' : ''}`}>{ACTIVITY_SYMBOL[type]}</span>
-                {legendLabel && <span> {legendLabel}</span>}
+                {ACTIVITY_TYPE_LABELS[type]}
+                {legendLabel ? ` ${legendLabel}` : ''}
               </span>
             </span>
           )
         },
       )}
       <span className="work-week-graph-legend-item">
-        <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
-          <line x1={0} y1={5.5} x2={22} y2={5.5} stroke="#8b5cf6" strokeWidth={8} strokeLinecap="butt" />
-        </svg>
+        <i className="act-manual-key" />
         <span className="work-week-graph-legend-label">{t.workWeek.manualEntryLabel}</span>
       </span>
       <span className="work-week-graph-legend-item">
-        <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
-          <line x1={0} y1={5.5} x2={22} y2={5.5} stroke="#25D366" strokeWidth={8} strokeLinecap="butt" />
-        </svg>
+        <i className="act-mode-key is-crew" />
         <span className="work-week-graph-legend-label">{t.workWeek.crewMode}</span>
       </span>
       <span className="work-week-graph-legend-item">
-        <svg width={38} height={18} className="work-week-graph-legend-sample" viewBox="0 0 22 11" preserveAspectRatio="xMidYMid meet">
-          <rect x={0} y={2} width={22} height={7} fill={OUT_MODE_GRAPH_COLOR} />
-          <text x={11} y={5.5} textAnchor="middle" dominantBaseline="central" fill="#1a1208" fontSize={5} fontFamily="sans-serif" fontWeight={700}>OUT</text>
-        </svg>
+        <i className="act-mode-key is-out" />
         <span className="work-week-graph-legend-label">{t.workWeek.outModeLegendLine}</span>
+      </span>
+      <span className="work-week-graph-legend-item">
+        <span className="act-mark is-country act-legend-country">CZ ▶</span>
       </span>
       {showDailyDistance && (
       <span className="work-week-graph-legend-item">
@@ -621,29 +525,16 @@ type GraphBlockProps = {
   clockMode: ClockMode
   card?: DriverCardData | null
   detailActive: boolean
-  chartWidth?: number
-  rowHeight?: number
   singleDayUtc?: number
   zoomDomain?: ZoomDomain
   onDayOpen?: (dateUtc: number) => void
   showFooter?: boolean
-  /** Týdenní graf na úzkém displeji — 2× výška řádku, čar i popisků. */
-  narrowViewport?: boolean
   workShifts?: readonly { index: number; startUtc: number; endUtc: number }[]
+  showShifts?: boolean
+  onWindowChange?: (windowMinutes: number, panMinute: number) => void
 }
 
 const NARROW_VIEWPORT_QUERY = '(max-width: 720px)'
-const MOBILE_WEEK_SCALE = 2
-/** Stejná hustota značek jako okno 4 h, rozložená na celý den, aby se při posunu neměnila. */
-const DAY_STRIP_ZOOM: ZoomDomain = { startMinute: 0, endMinute: DAY_WINDOW_MINUTES }
-const DAY_STRIP_MAJOR_TICKS: number[] = []
-for (let minute = 0; minute <= FULL_DAY_MINUTES; minute += 30) DAY_STRIP_MAJOR_TICKS.push(minute)
-const DAY_STRIP_MAJOR_SET = new Set(DAY_STRIP_MAJOR_TICKS)
-const DAY_STRIP_MINOR_TICKS: number[] = []
-for (let minute = 0; minute <= FULL_DAY_MINUTES; minute += 15) {
-  if (!DAY_STRIP_MAJOR_SET.has(minute)) DAY_STRIP_MINOR_TICKS.push(minute)
-}
-
 function useNarrowViewport(): boolean {
   const [narrow, setNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia(NARROW_VIEWPORT_QUERY).matches : false,
@@ -672,36 +563,14 @@ function GraphBlock({
   clockMode,
   card,
   detailActive,
-  chartWidth: chartWidthProp,
-  rowHeight: rowHeightProp,
   singleDayUtc,
   zoomDomain: zoomDomainProp,
   onDayOpen,
   showFooter = true,
-  narrowViewport = false,
   workShifts = [],
+  showShifts = false,
+  onWindowChange,
 }: GraphBlockProps) {
-  const { t } = useLanguage()
-  const svgRef = useRef<SVGSVGElement>(null)
-  const rowPressRef = useRef<{ x: number; y: number } | null>(null)
-  const panMotion = useDayPanMotion()
-  const isDayDetail = singleDayUtc != null
-  const mobileWeek = narrowViewport && !isDayDetail
-  const strokeScale = isDayDetail ? DAY_DETAIL_STROKE_SCALE : mobileWeek ? MOBILE_WEEK_SCALE : 1
-  const labelScale = isDayDetail ? DAY_DETAIL_LABEL_SCALE : mobileWeek ? MOBILE_WEEK_SCALE : 1
-  const sx = (n: number) => n * strokeScale
-  const lx = (n: number) => n * labelScale
-  const marginTop = isDayDetail ? DAY_DETAIL_MARGIN_TOP : MARGIN_TOP
-  const marginBottom = isDayDetail ? DAY_DETAIL_MARGIN_BOTTOM : MARGIN_BOTTOM
-  const tickLen = lx(TICK_LEN)
-  const hourTickLen = lx(HOUR_TICK_LEN)
-  const quarterTickLen = lx(QUARTER_TICK_LEN)
-  const axisFontSize = lx(11)
-  const chartW = chartWidthProp ?? CHART_WIDTH
-  const labelW = isDayDetail ? DAY_DETAIL_LABEL_WIDTH : LABEL_WIDTH
-  const baseRowH = rowHeightProp ?? (mobileWeek ? ROW_HEIGHT * MOBILE_WEEK_SCALE : ROW_HEIGHT)
-  const zoomDomain = zoomDomainProp ?? DEFAULT_ZOOM
-  const strip = isDayDetail && panMotion != null
   const dayMap = useMemo(() => {
     const map = new Map<number, DayData>()
     for (const day of days) map.set(day.dateUtc, day)
@@ -713,34 +582,14 @@ function GraphBlock({
     if (singleDayUtc != null) {
       next.push(dayMap.get(singleDayUtc) ?? createEmptyDay(singleDayUtc, dayNames, clockMode))
     } else {
-      for (let i = 0; i < DAYS_PER_WEEK; i++) {
-        const dayStart = addDays(displayWeekStartMs, i, clockMode)
+      for (let index = 0; index < DAYS_PER_WEEK; index += 1) {
+        const dayStart = addDays(displayWeekStartMs, index, clockMode)
         next.push(dayMap.get(dayStart) ?? createEmptyDay(dayStart, dayNames, clockMode))
       }
     }
     return next
   }, [dayMap, singleDayUtc, dayNames, clockMode, displayWeekStartMs])
 
-  const visibleFirstDate = visibleDays[0]!.dateUtc
-  const visibleLastDate = visibleDays[visibleDays.length - 1]!.dateUtc
-  const visibleLastEnd = addDays(visibleLastDate, 1, clockMode)
-  const selectedDayMarkers = useMemo(
-    () => (singleDayUtc == null ? [] : getMarkersOnDay(countryMarkers, singleDayUtc, clockMode)),
-    [countryMarkers, singleDayUtc, clockMode],
-  )
-  const visibleMarkers = useMemo(() => {
-    if (singleDayUtc != null) return selectedDayMarkers
-    return countryMarkers.filter((marker) => {
-      const ms = markerTimeMs(marker, clockMode)
-      return ms >= visibleFirstDate && ms < visibleLastEnd
-    })
-  }, [singleDayUtc, selectedDayMarkers, countryMarkers, clockMode, visibleFirstDate, visibleLastEnd])
-  const visibleLoadUnload = loadUnloadEvents.filter(
-    (e) => e.minuteStartUtc >= visibleFirstDate && e.minuteStartUtc < visibleLastEnd
-  )
-  const visibleFerryTrain = ferryTrainEvents.filter(
-    (e) => e.type === 'activation' && e.minuteStartUtc >= visibleFirstDate && e.minuteStartUtc < visibleLastEnd
-  )
   const recordEndUtc = useMemo(
     () =>
       latestActivityEndMs(days) ??
@@ -752,350 +601,26 @@ function GraphBlock({
     [outModeEvents, recordEndUtc],
   )
 
-  const dualOutTrack =
-    outModeEvents.length > 0 &&
-    visibleDays.some((day) => dayNeedsDualOutTrack(outModeModel, day.dateUtc, day.activities, clockMode))
-  const outRowPad =
-    outModeEvents.length > 0 ? lx(OUT_MODE_BAR_HEIGHT) + (dualOutTrack ? lx(OUT_MODE_BAR_HEIGHT) : 0) : 0
-  const rowH = baseRowH + outRowPad
-
-  const height = marginTop + visibleDays.length * rowH + marginBottom
-  const width = labelW + chartW + SVG_RIGHT_GUTTER
-  const layoutZoom = strip ? DAY_STRIP_ZOOM : zoomDomain
-  const axisMajors = strip ? DAY_STRIP_MAJOR_TICKS : majorTicks(layoutZoom)
-  const axisMinors = strip ? DAY_STRIP_MINOR_TICKS : minorTicks(layoutZoom)
-  const clipW = strip ? chartW * (FULL_DAY_MINUTES / DAY_WINDOW_MINUTES) : chartW
-  const xAt = (dayStart: number, ms: number) => chartX(dayStart, ms, clockMode, layoutZoom, chartW, labelW)
-  const xMinute = (minute: number) => minuteToSvgX(minute, layoutZoom, chartW, labelW)
-  const chartRight = labelW + clipW
-
-  useLayoutEffect(() => {
-    if (!strip || !panMotion) return
-    const svg = svgRef.current
-    if (!svg) return
-    const dx = -(panMotion.current.minute / DAY_WINDOW_MINUTES) * chartW
-    const transform = `translate(${dx} 0)`
-    for (const layer of svg.querySelectorAll('[data-day-pan-layer]')) {
-      layer.setAttribute('transform', transform)
-    }
-  })
-
   return (
-    <div className="work-week-graph-block">
+    <div className="work-week-graph-block" data-block={blockId}>
       {title != null && <h3 className="work-week-graph-block-title">{title}</h3>}
-      <GraphStage
-        svgRef={svgRef}
-        detailActive={detailActive}
-        visibleDays={visibleDays}
+      <ActivityTimeline
+        days={visibleDays}
         clockMode={clockMode}
-        chartWidth={chartW}
-        labelWidth={labelW}
-        rowHeight={rowH}
-        marginTop={marginTop}
-        zoomDomain={zoomDomain}
-        outModeRanges={outModeModel.ranges}
-      >
-      <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className="work-week-graph-svg" preserveAspectRatio="xMidYMid meet" data-pan-chart-width={strip ? chartW : undefined}>
-        <defs>
-          <clipPath id={`chart-clip-${blockId}`}>
-            <rect x={labelW} y={marginTop} width={chartW} height={visibleDays.length * rowH} />
-          </clipPath>
-        </defs>
-        <g id={`day-separators-${blockId}`}>
-          {visibleDays.slice(0, -1).map((_, i) => {
-            const y = marginTop + (i + 1) * rowH
-            return (
-              <line key={i} x1={0} y1={y} x2={width} y2={y} stroke="#e0e0e0" strokeWidth={lx(0.5)} opacity={0.7} />
-            )
-          })}
-        </g>
-        <g {...(strip ? { 'data-day-pan-layer': 'axis-top' } : {})}>
-        <g id={`quarter-ticks-top-${blockId}`}>
-          {axisMinors.map((minute) => {
-            const x = xMinute(minute)
-            return (
-              <line key={`top-q-${minute}`} x1={x} y1={marginTop - quarterTickLen} x2={x} y2={marginTop} stroke="#bbb" strokeWidth={lx(0.5)} opacity={0.7} />
-            )
-          })}
-        </g>
-        <g id={`hour-ticks-top-${blockId}`}>
-          {axisMajors.map((minute) => {
-            const x = xMinute(minute)
-            return (
-              <g key={`top-${minute}`}>
-                <line x1={x} y1={marginTop - hourTickLen} x2={x} y2={marginTop} stroke="#333" strokeWidth={lx(1)} />
-                {!mobileWeek && (
-                  <text x={x} y={axisFontSize} textAnchor="middle" fill={GRAPH_AXIS_COLOR} fontSize={axisFontSize} fontFamily="sans-serif" fontWeight={600}>{formatMinuteTick(minute)}</text>
-                )}
-              </g>
-            )
-          })}
-        </g>
-        </g>
-        {visibleDays.map((day, rowIndex) => {
-          const yBase = marginTop + rowIndex * rowH
-          const dayStart = day.dateUtc
-          return (
-            <g key={day.dateUtc} className="graph-day-row">
-              {!isDayDetail && (
-                <>
-              <text
-                x={6}
-                y={yBase + rowH / 2 - lx(1)}
-                className="work-week-graph-day-name"
-                fill={GRAPH_AXIS_COLOR}
-                fontSize={lx(GRAPH_DAY_NAME_FONT_SIZE)}
-                fontFamily="sans-serif"
-                fontWeight={GRAPH_DAY_LABEL_FONT_WEIGHT}
-              >
-                {dayNames[new Date(day.dateUtc).getDay()]}
-              </text>
-              <text
-                x={6}
-                y={yBase + rowH / 2 + lx(9)}
-                className="work-week-graph-day-date"
-                fill={LABEL_COLOR}
-                fontSize={lx(GRAPH_DAY_DATE_FONT_SIZE)}
-                fontFamily="sans-serif"
-                fontWeight={GRAPH_DAY_LABEL_FONT_WEIGHT}
-              >
-                {day.dateStr}
-              </text>
-                </>
-              )}
-              <g clipPath={`url(#chart-clip-${blockId})`}>
-              <g {...(strip ? { 'data-day-pan-layer': 'content' } : {})}>
-              {axisMajors.map((minute) => {
-                const x = xMinute(minute)
-                const rowTop = yBase + lx(3)
-                return (
-                  <g key={`tick-${minute}`}>
-                    <line x1={x} y1={rowTop} x2={x} y2={rowTop + tickLen} stroke={TICK_COLOR} strokeWidth={lx(0.5)} opacity={0.4} />
-                    <line x1={x} y1={yBase + rowH - lx(3) - tickLen} x2={x} y2={yBase + rowH - lx(3)} stroke={TICK_COLOR} strokeWidth={lx(0.5)} opacity={0.4} />
-                  </g>
-                )
-              })}
-              {(() => {
-                const maxStrokeHalf = sx(8)
-                const rowCenter = yBase + rowH / 2
-                const sortedActivities = [...day.activities].sort((a, b) => a.startMs - b.startMs)
-                const MANUAL_UNDERLINE_WIDTH = sx(MANUAL_ENTRY_UNDERLINE_WIDTH)
-                const CREW_UNDERLINE = '#25D366'
-                const CREW_UNDERLINE_WIDTH = sx(3)
-                return sortedActivities.map((act, i) => {
-                  const style = ACTIVITY_STYLE[act.type]
-                  const baseColor = getActivityColor(act)
-                  const dur = act.originalDurationMinutes ?? act.durationMinutes
-                  const strokeW = sx(
-                    (act.type === 'odpočinek' && dur >= LONG_REST_MIN) || act.type === 'odpočinek>24h' || act.type === 'odpočinek>45h'
-                      ? 16
-                      : (style?.strokeWidth ?? 5),
-                  )
-                  const span = clipChartX(xAt(dayStart, act.startMs), xAt(dayStart, act.endMs), clipW, labelW)
-                  if (!span) return null
-                  const { x1, x2 } = span
-                  const y = rowCenter + maxStrokeHalf - strokeW / 2
-                  const bottomY = y + strokeW / 2 + MANUAL_UNDERLINE_WIDTH / 2
-                  const crewY = bottomY + (act.isManualEntry ? MANUAL_UNDERLINE_WIDTH : 0)
-                  return (
-                    <g
-                      key={i}
-                      data-activity-type={act.type}
-                      data-start-ms={act.startMs}
-                      data-end-ms={act.endMs}
-                      data-manual={act.isManualEntry ? '1' : '0'}
-                      data-historical-slot={act.slot ?? ''}
-                    >
-                      <line
-                        x1={x1}
-                        y1={y}
-                        x2={x2}
-                        y2={y}
-                        stroke={baseColor}
-                        strokeWidth={strokeW}
-                        strokeLinecap="butt"
-                      />
-                      {act.isManualEntry && (
-                        <line x1={x1} y1={bottomY} x2={x2} y2={bottomY} stroke="#8b5cf6" strokeWidth={MANUAL_UNDERLINE_WIDTH} strokeLinecap="butt" />
-                      )}
-                      {act.isCrew && !act.isManualEntry && (
-                        <line x1={x1} y1={crewY} x2={x2} y2={crewY} stroke={CREW_UNDERLINE} strokeWidth={CREW_UNDERLINE_WIDTH} strokeLinecap="butt" />
-                      )}
-                    </g>
-                  )
-                })
-              })()}
-              {workShifts.map((shift) => {
-                const dayEnd = addDays(dayStart, 1, clockMode)
-                const sliceStart = Math.max(shift.startUtc, dayStart)
-                const sliceEnd = Math.min(shift.endUtc, dayEnd)
-                if (sliceStart >= sliceEnd) return null
-                const span = clipChartX(xAt(dayStart, sliceStart), xAt(dayStart, sliceEnd), clipW, labelW)
-                if (!span) return null
-                const maxStrokeHalf = sx(8)
-                const rowCenter = yBase + rowH / 2
-                const drivingStroke = sx(ACTIVITY_STYLE.řízení.strokeWidth)
-                const drivingTop = rowCenter + maxStrokeHalf - drivingStroke
-                const lineY = drivingTop - 5 - (isDayDetail ? 20 : 3)
-                const barW = Math.max(1, span.x2 - span.x1)
-                const mid = span.x1 + barW / 2
-                const label = String(shift.index)
-                const badgeH = lx(9)
-                const badgeW = Math.max(lx(12), lx(5.5) * label.length + lx(6))
-                const gap = Math.min(barW, badgeW)
-                const leftEnd = mid - gap / 2
-                const rightStart = mid + gap / 2
-                return (
-                  <g key={`shift-${shift.index}`} className="work-week-graph-shift-mark">
-                    {leftEnd - span.x1 > 0.5 && (
-                      <line x1={span.x1} y1={lineY} x2={leftEnd} y2={lineY} stroke="#111" strokeWidth={1} strokeLinecap="butt" />
-                    )}
-                    {span.x2 - rightStart > 0.5 && (
-                      <line x1={rightStart} y1={lineY} x2={span.x2} y2={lineY} stroke="#111" strokeWidth={1} strokeLinecap="butt" />
-                    )}
-                    <rect
-                      x={mid - badgeW / 2}
-                      y={lineY - badgeH / 2}
-                      width={badgeW}
-                      height={badgeH}
-                      rx={badgeH / 2}
-                      ry={badgeH / 2}
-                      fill="#111"
-                    />
-                    <text
-                      x={mid}
-                      y={lineY}
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                      fill="#fff"
-                      fontSize={lx(6)}
-                      fontFamily="sans-serif"
-                      fontWeight={700}
-                    >
-                      {label}
-                    </text>
-                  </g>
-                )
-              })}
-              {renderOutModeGraphLayer({
-                model: outModeModel,
-                dayStart,
-                dayActivities: day.activities,
-                yBase,
-                rowH,
-                labelW,
-                chartRight,
-                chartW: clipW,
-                clockMode,
-                lx,
-                sx,
-                xAt,
-              })}
-              {(singleDayUtc != null ? selectedDayMarkers : getMarkersOnDay(visibleMarkers, day.dateUtc, clockMode)).map((marker, i) => {
-                const ms = markerTimeMs(marker, clockMode)
-                const x = xAt(dayStart, ms)
-                if (x < labelW || x > chartRight) return null
-                const code = marker.countryCode ?? 'CZ'
-                const isStart = marker.activityId === 'START_COUNTRY'
-                const label = isStart ? `${code} ►` : `◄ ${code}`
-                const dx = isStart ? lx(7) : -lx(7)
-                const textAnchor = isStart ? 'start' : 'end'
-                const anchorBottom = yBase + rowH / 2 + lx(7)
-                return (
-                  <g key={`anchor-${dayStart}-${i}`}>
-                    <text x={x} y={yBase + lx(8)} dx={dx} textAnchor={textAnchor} fill={ANCHOR_STROKE} fontSize={lx(8)} fontFamily="sans-serif" fontWeight={600}>{label}</text>
-                    <line x1={x} y1={yBase + lx(3)} x2={x} y2={anchorBottom} stroke={ANCHOR_STROKE} strokeWidth={lx(1.5)} strokeLinecap="round" />
-                    <circle cx={x} cy={yBase + lx(3)} r={lx(2.5)} fill={ANCHOR_COLOR} />
-                  </g>
-                )
-              })}
-              {getLoadUnloadOnDay(visibleLoadUnload, day.dateUtc, clockMode).map((ev, i) => {
-                const x = xAt(dayStart, ev.minuteStartUtc)
-                if (x < labelW || x > chartRight) return null
-                const symbolId = LOAD_UNLOAD_SYMBOL_ID[ev.type]
-                const symbolChar = tachoSymbol(symbolMap, symbolId)
-                const anchorBottom = yBase + rowH / 2 + lx(7)
-                return (
-                  <g key={`loadunload-${dayStart}-${ev.minuteStartUtc}-${i}`}>
-                    <text x={x} y={yBase + lx(10)} textAnchor="middle" fill={ANCHOR_STROKE} fontSize={lx(12)} fontFamily="SymbolTacho1">{symbolChar}</text>
-                    <line x1={x} y1={yBase + lx(14)} x2={x} y2={anchorBottom} stroke={ANCHOR_STROKE} strokeWidth={lx(1.5)} strokeLinecap="round" />
-                  </g>
-                )
-              })}
-              {getFerryTrainOnDay(visibleFerryTrain, day.dateUtc, clockMode).map((ev, i) => {
-                const x = xAt(dayStart, ev.minuteStartUtc)
-                if (x < labelW || x > chartRight) return null
-                const symbolChar = tachoSymbol(symbolMap, FERRY_TRAIN_SYMBOL_ID)
-                const anchorBottom = yBase + rowH / 2 + lx(7)
-                return (
-                  <g key={`ferrytrain-${dayStart}-${ev.minuteStartUtc}-${i}`}>
-                    <text x={x} y={yBase + lx(10)} textAnchor="middle" fill={ANCHOR_STROKE} fontSize={lx(12)} fontFamily="SymbolTacho1">{symbolChar}</text>
-                    <line x1={x} y1={yBase + lx(14)} x2={x} y2={anchorBottom} stroke={ANCHOR_STROKE} strokeWidth={lx(1.5)} strokeLinecap="round" />
-                  </g>
-                )
-              })}
-              </g>
-              </g>
-              {onDayOpen && (
-                <rect
-                  x={0}
-                  y={yBase}
-                  width={width}
-                  height={rowH}
-                  fill="transparent"
-                  className="graph-day-row-hit"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={fill(t.workWeek.openDay, { date: day.dateStr })}
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return
-                    rowPressRef.current = { x: event.clientX, y: event.clientY }
-                  }}
-                  onClick={(event) => {
-                    const press = rowPressRef.current
-                    rowPressRef.current = null
-                    if (
-                      press != null &&
-                      Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12
-                    ) {
-                      return
-                    }
-                    onDayOpen(day.dateUtc)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      onDayOpen(day.dateUtc)
-                    }
-                  }}
-                />
-              )}
-            </g>
-          )
-        })}
-        <g {...(strip ? { 'data-day-pan-layer': 'axis-bottom' } : {})}>
-        <g id={`quarter-ticks-bottom-${blockId}`} transform={`translate(0, ${height - marginBottom})`}>
-          {axisMinors.map((minute) => {
-            const x = xMinute(minute)
-            return <line key={`bot-q-${minute}`} x1={x} y1={0} x2={x} y2={quarterTickLen} stroke="#bbb" strokeWidth={lx(0.5)} opacity={0.7} />
-          })}
-        </g>
-        <g id={`hour-ticks-bottom-${blockId}`} transform={`translate(0, ${height - marginBottom})`}>
-          {axisMajors.map((minute) => {
-            const x = xMinute(minute)
-            return (
-              <g key={`bot-${minute}`}>
-                <line x1={x} y1={0} x2={x} y2={tickLen} stroke="#333" strokeWidth={lx(1)} />
-                {!mobileWeek && (
-                  <text x={x} y={lx(12)} textAnchor="middle" fill={GRAPH_AXIS_COLOR} fontSize={axisFontSize} fontFamily="sans-serif" fontWeight={600}>{formatMinuteTick(minute)}</text>
-                )}
-              </g>
-            )
-          })}
-        </g>
-        </g>
-      </svg>
-      </GraphStage>
+        dayNames={dayNames}
+        zoom={zoomDomainProp ?? DEFAULT_ZOOM}
+        countryMarkers={countryMarkers}
+        loadUnloadEvents={loadUnloadEvents}
+        ferryTrainEvents={ferryTrainEvents}
+        outModel={outModeModel}
+        workShifts={workShifts}
+        showShifts={showShifts}
+        symbolMap={symbolMap}
+        daily={singleDayUtc != null}
+        onDayOpen={onDayOpen}
+        detailActive={detailActive}
+        onWindowChange={onWindowChange}
+      />
       {showFooter && card && <CardInfoTable card={card} clockMode={clockMode} />}
       {showFooter && card && (
         <CardHistoryTables card={card} weekStartMs={displayWeekStartMs} clockMode={clockMode} />
@@ -1351,13 +876,19 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
   const [displayWeekStartMs, setDisplayWeekStartMs] = useState(getInitialWeekStart)
   const [detailActive, setDetailActive] = useState(false)
   const [showShifts, setShowShifts] = useState(false)
+  // Živý výřez dne. Zápis do ref nepřekreslí tabulky ani přepočet karty.
+  const dayWindowRef = useRef({ windowMinutes: 240, panMinute: 0 })
+  const dayZoom: ZoomDomain = {
+    startMinute: dayWindowRef.current.panMinute,
+    endMinute: dayWindowRef.current.panMinute + dayWindowRef.current.windowMinutes,
+  }
   const workShifts = useMemo(
-    () => (showShifts && card ? buildWorkPeriodOverview(card).periods.map((period) => ({
+    () => (card ? buildWorkPeriodOverview(card).periods.map((period) => ({
       index: period.index,
       startUtc: period.startUtc,
       endUtc: period.endUtc,
     })) : []),
-    [showShifts, card],
+    [card],
   )
   const [focusedDayUtc, setFocusedDayUtc] = useState<number | null>(initialWeekStartMs != null ? null : initialFocusedDayUtc)
   const [cardOverviewOpen, setCardOverviewOpen] = useState(false)
@@ -1400,6 +931,7 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape') return
+      if (document.querySelector('dialog[open]')) return
       if (cardOverviewOpen) {
         setCardOverviewOpen(false)
         event.preventDefault()
@@ -1436,8 +968,14 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
   }, [days])
 
   function focusDay(dateUtc: number) {
-    setFocusedDayUtc(dateUtc)
-    setDisplayWeekStartMs(weekStartMs(dateUtc, clockMode))
+    const day = dayStartMs(dateUtc, clockMode)
+    const match = days.find((item) => item.dateUtc === day)
+    dayWindowRef.current = {
+      windowMinutes: 240,
+      panMinute: seedDayPan(match?.activities ?? [], day, clockMode),
+    }
+    setFocusedDayUtc(day)
+    setDisplayWeekStartMs(weekStartMs(day, clockMode))
   }
 
   const overlayClass = embedded ? 'work-week-graph-overlay is-embedded' : 'work-week-graph-overlay'
@@ -1635,26 +1173,28 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
         ) : focusedDayUtc != null ? (
           <section className="day-view-card">
             <WorkWeekGraphLegend t={t} distanceRecord={distanceRecord} clockMode={clockMode} showDailyDistance={showDailyDistance} />
-            <DayGraphPan key={focusedDayUtc}>
-              <GraphBlock
-                days={days}
-                countryMarkers={countryMarkers}
-                loadUnloadEvents={loadUnloadEvents}
-                ferryTrainEvents={ferryTrainEvents}
-                outModeEvents={outModeEvents ?? []}
-                symbolMap={symbolMap}
-                displayWeekStartMs={displayWeekStartMs}
-                blockId="day-focus"
-                dayNames={dayNames}
-                clockMode={clockMode}
-                detailActive={inspectActive}
-                singleDayUtc={focusedDayUtc}
-                chartWidth={DAY_DETAIL_CHART_WIDTH}
-                rowHeight={DAY_DETAIL_ROW_HEIGHT}
-                showFooter={false}
-                workShifts={workShifts}
-              />
-            </DayGraphPan>
+            <GraphBlock
+              key={focusedDayUtc}
+              days={days}
+              countryMarkers={countryMarkers}
+              loadUnloadEvents={loadUnloadEvents}
+              ferryTrainEvents={ferryTrainEvents}
+              outModeEvents={outModeEvents ?? []}
+              symbolMap={symbolMap}
+              displayWeekStartMs={displayWeekStartMs}
+              blockId="day-focus"
+              dayNames={dayNames}
+              clockMode={clockMode}
+              detailActive={inspectActive}
+              singleDayUtc={focusedDayUtc}
+              zoomDomain={dayZoom}
+              showFooter={false}
+              workShifts={workShifts}
+              showShifts={showShifts}
+              onWindowChange={(windowMinutes, panMinute) => {
+                dayWindowRef.current = { windowMinutes, panMinute }
+              }}
+            />
             <DayGraphRecordTables
               day={days.find((item) => item.dateUtc === focusedDayUtc)}
               rangeStartUtc={focusedDayUtc}
@@ -1693,9 +1233,9 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
           clockMode={clockMode}
           card={card}
           detailActive={inspectActive}
-          narrowViewport={narrowViewport}
           onDayOpen={focusDay}
           workShifts={workShifts}
+          showShifts={showShifts}
         />
 
         {showWeeklyRestPanel && (
@@ -1717,7 +1257,6 @@ export function WorkWeekGraphView({ days, countryMarkers, manualEntryBuffer, las
             dayNames={dayNames}
             clockMode={clockMode}
             detailActive={inspectActive}
-            narrowViewport={narrowViewport}
             onDayOpen={focusDay}
           />
         )}
